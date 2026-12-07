@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
     paths:
+      - "Backend/**"
       - "*.php"
       - "Dockerfile"
       - ".dockerignore"
@@ -21,9 +22,27 @@ jobs:
   validate:
     name: Validate PHP backend
     runs-on: ubuntu-latest
+    outputs:
+      backend_dir: ${{ steps.paths.outputs.backend_dir }}
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5
+
+      - name: Detect backend layout
+        id: paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -f "Backend/index.php" ]]; then
+            echo "backend_dir=Backend" >> "$GITHUB_OUTPUT"
+            echo "Using structured Backend/ directory."
+          elif [[ -f "index.php" ]]; then
+            echo "backend_dir=." >> "$GITHUB_OUTPUT"
+            echo "Using existing flat repository-root backend."
+          else
+            echo "::error::Neither Backend/index.php nor root index.php exists."
+            exit 1
+          fi
 
       - name: Set up PHP 8.3
         uses: shivammathur/setup-php@v2
@@ -32,35 +51,43 @@ jobs:
           extensions: curl, mbstring, zip
           coverage: none
 
-      - name: Verify required root files
+      - name: Verify required backend files
         shell: bash
+        env:
+          BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
         run: |
           set -euo pipefail
-          required=(index.php checkout.php merchant_webhooks.php payment_sms_parser_test.php Dockerfile htaccess.conf)
+          required=(index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php Dockerfile htaccess.conf .dockerignore)
           for file in "${required[@]}"; do
-            if [[ ! -f "$file" ]]; then
-              echo "::error file=$file::Required file is missing from repository root. Upload the contents of BACKEND_GITHUB_UPLOAD directly to the repository root."
+            if [[ ! -f "$BACKEND_DIR/$file" ]]; then
+              echo "::error file=$BACKEND_DIR/$file::Required backend file is missing."
               exit 1
             fi
           done
-          echo "All required backend files are present."
+          echo "All required backend files are present in $BACKEND_DIR."
           php --version
           php -m
 
       - name: PHP syntax check
         shell: bash
+        env:
+          BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
         run: |
           set -euo pipefail
-          for file in index.php checkout.php merchant_webhooks.php payment_sms_parser_test.php; do
-            echo "Checking PHP syntax: $file"
-            php -l "$file"
+          for file in index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php; do
+            echo "Checking PHP syntax: $BACKEND_DIR/$file"
+            php -l "$BACKEND_DIR/$file"
           done
 
       - name: Run SMS parser and checkout regression tests
         shell: bash
+        env:
+          BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
         run: |
           set -euo pipefail
-          php -d display_errors=1 -d error_reporting=-1 payment_sms_parser_test.php
+          php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/payment_sms_parser_test.php"
+          php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/rate_limit_test.php"
+          php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/admin_security_test.php"
 
   publish:
     name: Build and publish Altare Docker image
@@ -80,16 +107,27 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Prepare lower-case image name
+      - name: Prepare image and backend context
         id: image
         shell: bash
-        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+        run: |
+          set -euo pipefail
+          if [[ -f "Backend/Dockerfile" ]]; then
+            context="./Backend"
+          elif [[ -f "Dockerfile" ]]; then
+            context="."
+          else
+            echo "::error::Dockerfile not found in Backend/ or repository root."
+            exit 1
+          fi
+          echo "context=$context" >> "$GITHUB_OUTPUT"
+          echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - name: Build and publish linux/amd64 image
         uses: docker/build-push-action@v7
         with:
-          context: .
-          file: ./Dockerfile
+          context: ${{ steps.image.outputs.context }}
+          file: ${{ steps.image.outputs.context }}/Dockerfile
           platforms: linux/amd64
           push: true
           tags: |

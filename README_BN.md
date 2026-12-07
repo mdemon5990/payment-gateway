@@ -1,41 +1,38 @@
-# Payment Bridge Gateway v4.3.4 — GitHub Upload Pack
+# Payment Bridge Gateway v4.3.5 — Backend Upload Pack
 
-এই upload pack-টি GitHub web Upload files পেজে Android ফোন থেকে সব ফাইল একসঙ্গে select করার জন্য flat করে সাজানো হয়েছে। এখানে Backend-এর runtime PHP files repository root-এ থাকবে; Android app source এই repository upload-এর অংশ নয়।
+এই folder-এর ফাইলগুলো বর্তমান `mdemon5990/payment-gateway` GitHub repository-র root-এ upload করার জন্য flat রাখা হয়েছে। GitHub-এ `BACKEND_GITHUB_UPLOAD` নামে অতিরিক্ত folder তৈরি করবেন না; এই folder-এর ভেতরের সব file select করে repository root-এ upload/commit করবেন। একই নামের পুরোনো file replace হবে।
 
-## Repository
+## Included
+- `index.php`, `checkout.php`, `merchant_webhooks.php`: PHP backend
+- `Dockerfile`, `htaccess.conf`, `.dockerignore`: Altare Docker build
+- `payment_sms_parser_test.php`: offline regression suite
+- `PUBLISH_IMAGE_WORKFLOW.txt`: সম্পূর্ণ GitHub Actions YAML; existing `.github/workflows/publish-image.yml` file Edit করে এর content replace করুন। এটিকে repository root-এ upload করবেন না।
+- `ALTARE_ENV_TEMPLATE.txt`: Altare variables reference; এখানে real secret নেই
+- `README_BN.md`, `API_GUIDE_BN.md`, `ALTARE_DEPLOY_BN.md`, `VERSION.txt`
 
-https://github.com/mdemon5990/payment-gateway
+## Expected repository root
 
-## Root files
+```text
+payment-gateway/
+  index.php
+  checkout.php
+  merchant_webhooks.php
+  payment_sms_parser_test.php
+  Dockerfile
+  htaccess.conf
+  .dockerignore
+  ALTARE_ENV_TEMPLATE.txt
+  VERSION.txt
+  .github/workflows/publish-image.yml
+```
 
-- `index.php` — API routes, Admin, SMS ingestion, `/api/health` এবং `/api/verify`
-- `checkout.php` — hosted checkout
-- `merchant_webhooks.php` — generic merchant webhook (Telegram নয়)
-- `Dockerfile` — PHP 8.3 Apache image, port `10000`
-- `htaccess.conf` — Docker build-এর সময় `/var/www/html/.htaccess` হিসেবে কপি হবে
-- `payment_sms_parser_test.php` — offline regression test
-- `VERSION.txt` — release version
-- `API_GUIDE_BN.md` — API usage
-- `ALTARE_DEPLOY_BN.md` — GitHub/GHCR/Altare/Firebase setup
-- `ALTARE_ENV_TEMPLATE.txt` — Altare Variables-এর blank template
-- `PUBLISH_IMAGE_WORKFLOW.txt` — GitHub Actions workflow-এর content; এটি পরে GitHub-এ `.github/workflows/publish-image.yml` নামে তৈরি করতে হবে
+The existing GitHub workflow file must be updated in place. Do not put `publish-image.yml` at repository root.
 
-## Upload steps
+## API contract
+- `GET /api/health`
+- `GET/POST /api/verify`
+- Keep existing `amount`, `method`, `txnid`/`txid` and API-key contract.
+- Android app files are supplied separately in `PaymentBridge_Android_Source_v4_3_5.zip`.
 
-1. GitHub repository খুলুন: `https://github.com/mdemon5990/payment-gateway/upload`
-2. এই folder-এর ভেতরের সব file select করে upload করুন; folder নিজে upload করবেন না। সব runtime file root-এ যাবে।
-3. Commit changes করুন।
-4. Repository → Add file → Create new file চাপুন। Filename/path লিখুন: `.github/workflows/publish-image.yml`
-5. Repository root-এ upload হওয়া `PUBLISH_IMAGE_WORKFLOW.txt` খুলুন, Edit/Raw থেকে সম্পূর্ণ content copy করে নতুন workflow file-এ paste করুন।
-6. Commit new file করুন। GitHub Actions workflow চলবে।
-
-## Expected image
-
-`ghcr.io/mdemon5990/payment-gateway:latest`
-
-## Important
-
-- `PUBLISH_IMAGE_WORKFLOW.txt` helper file; `.github/workflows/publish-image.yml`-এর বিকল্প নয়। Workflow path আলাদাভাবে তৈরি করতেই হবে।
-- Android directory এই backend repository-তে upload করতে হবে না। Android project আগের Sketchware Pro project-এ আলাদাভাবে update হবে।
-- Firebase Service Account JSON, `.env`, `PB_KEY_PEPPER`, Admin password বা কোনো private key GitHub-এ upload করবেন না। এগুলো Altare App Variables-এ দেবেন।
-- পুরোনো `PB_KEY_PEPPER` exact value রাখতে হবে, নইলে আগের PBU/PBV/PBM key validation নষ্ট হতে পারে।
+## Safety
+Never upload Firebase service account JSON, real `.env`, `PB_KEY_PEPPER`, `PB_ADMIN_PASSWORD`, private registry tokens or Android signing keys to GitHub.

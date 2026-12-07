@@ -1,7 +1,7 @@
 <?php
 /**
  * Offline regression tests for server-authoritative SMS parsing and checkout options.
- * Run: php payment_sms_parser_test.php
+ * Run: php Backend/tests/payment_sms_parser_test.php
  */
 define('PB_BOOTSTRAPPED', true);
 $GLOBALS['PB_TEST_FB'] = [];

@@ -1,5 +1,5 @@
 <?php
-// Hosted checkout module. This file is included by index.php; direct access is blocked.
+// Hosted checkout module. This file is included by Backend/index.php; direct access is blocked.
 if (!defined('PB_BOOTSTRAPPED')) { http_response_code(404); exit; }
 
 function pb_checkout_default_sms_senders(): array {

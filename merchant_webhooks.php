@@ -1,6 +1,6 @@
 <?php
 // Merchant webhook delivery only.
-// Included by index.php only; all secrets remain in Altare App Variables/Firebase encrypted records.
+// Included by Backend/index.php only; all secrets remain in Altare App Variables/Firebase encrypted records.
 if (!defined('PB_BOOTSTRAPPED')) { http_response_code(404); exit; }
 
 function pb_checkout_webhook_secret(array $keyRecord): string {

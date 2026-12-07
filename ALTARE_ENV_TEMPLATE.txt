@@ -1,6 +1,5 @@
-Payment Bridge Gateway v4.3.4 — Altare App Variables
-
-Add these in Altare App → Settings → Image → Variables. Do NOT put real secrets in GitHub.
+Payment Bridge Gateway v4.3.5 — Altare Docker App Variables
+Add these in Altare App → Settings → Image → Variables. Never commit real secrets.
 
 PB_FIREBASE_DATABASE_URL=https://getway-2551b-default-rtdb.firebaseio.com
 PB_FIREBASE_SERVICE_ACCOUNT_JSON=
@@ -10,4 +9,4 @@ PB_PUBLIC_BASE_URL=
 TZ=Asia/Dhaka
 PB_WEBHOOK_DISPATCH_SECRET=
 
-PB_KEY_PEPPER must be the exact existing production value. Do not generate a new value during migration.
+IMPORTANT: PB_KEY_PEPPER must be the exact existing production value. Changing it invalidates keys issued with the old pepper. Keep the same Firebase project/database to preserve existing data.

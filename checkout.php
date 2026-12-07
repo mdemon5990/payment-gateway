@@ -356,19 +356,9 @@ function pb_checkout_save_from_post(array $post): array {
 
 function pb_checkout_session_path(string $hash): string { return 'checkout_sessions/' . $hash; }
 
-function pb_checkout_create_rate_limit(string $keyHash, int $limit = 60): bool {
-    $file = rtrim(sys_get_temp_dir(), DIRECTORY_SEPARATOR) . DIRECTORY_SEPARATOR . 'pb_checkout_create_rl_' . substr($keyHash, 0, 32) . '.json';
-    $fp = @fopen($file, 'c+');
-    if (!$fp || !@flock($fp, LOCK_EX)) { if ($fp) fclose($fp); return false; }
-    $raw = stream_get_contents($fp);
-    $state = json_decode((string)$raw, true);
-    if (!is_array($state)) $state = ['window' => time(), 'count' => 0];
-    if (time() - (int)($state['window'] ?? 0) >= 60 || time() < (int)($state['window'] ?? 0)) $state = ['window' => time(), 'count' => 0];
-    $allowed = (int)($state['count'] ?? 0) < max(1, $limit);
-    if ($allowed) $state['count'] = (int)$state['count'] + 1;
-    rewind($fp); ftruncate($fp, 0); fwrite($fp, json_encode($state)); fflush($fp);
-    @flock($fp, LOCK_UN); fclose($fp);
-    return $allowed;
+function pb_checkout_create_rate_limit(string $keyHash, int $limit = 6000): array {
+    $ceiling = function_exists('pb_rate_limit_ceiling') ? pb_rate_limit_ceiling() : 6000;
+    return pb_token_bucket_rate_limit('merchant-create', $keyHash, $limit, 6000, $ceiling);
 }
 
 function pb_checkout_json(int $status, array $data): void {
@@ -716,9 +706,17 @@ function pb_api_checkout_create(): void {
     if ($apiKey === '') $apiKey = trim((string)($body['apikey'] ?? ''));
     $key = verification_key_record($apiKey);
     if (empty($key['record']['merchant_api_enabled'])) pb_checkout_json(403, ['ok'=>false,'message'=>'A PBM Merchant API key is required.']);
-    if (!pb_checkout_create_rate_limit((string)$key['hash'], (int)($key['record']['rate_limit_per_min'] ?? 120))) {
-        header('Retry-After: 60');
-        pb_checkout_json(429, ['ok'=>false,'message'=>'Checkout session creation limit reached. Retry in one minute.']);
+    $checkoutRate = pb_checkout_create_rate_limit((string)$key['hash'], (int)($key['record']['rate_limit_per_min'] ?? 6000));
+    if (empty($checkoutRate['available'])) {
+        header('Retry-After: 3');
+        pb_checkout_json(503, ['ok'=>false,'message'=>'Checkout rate limiter is temporarily unavailable. Retry shortly.']);
+    }
+    header('X-RateLimit-Limit: ' . (int)$checkoutRate['limit']);
+    header('X-RateLimit-Remaining: ' . (int)$checkoutRate['remaining']);
+    header('X-RateLimit-Policy: per-key-token-bucket');
+    if (empty($checkoutRate['allowed'])) {
+        header('Retry-After: ' . max(1, (int)$checkoutRate['retry_after']));
+        pb_checkout_json(429, ['ok'=>false,'message'=>'Checkout session creation limit reached. Retry after the indicated time.','limit_per_minute'=>(int)$checkoutRate['limit']]);
     }
     try {
         $created = pb_checkout_create_session_record($body, $key, 'merchant_api');

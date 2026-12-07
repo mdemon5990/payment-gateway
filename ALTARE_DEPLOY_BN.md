@@ -1,45 +1,48 @@
-# Altare Deployment Guide — Payment Bridge Gateway v4.3.5
+# Altare Deployment — Payment Gateway Backend v4.4.7
 
-This is the root-level GitHub backend layout. Upload only the files in `BACKEND_GITHUB_UPLOAD` to the root of `mdemon5990/payment-gateway`. Android source is separate; it is not part of the backend Docker image.
+## Existing deployment
+- GitHub: `mdemon5990/payment-gateway`
+- GHCR: `ghcr.io/mdemon5990/payment-gateway:latest`
+- HTTPS: `https://payment-gateway.go.altare.global`
+- Container port: `10000`
 
-## 1. GitHub upload
-1. Open `https://github.com/mdemon5990/payment-gateway`.
-2. Upload/replace all files from this folder directly into repository root. Do not create a `Backend/` nested directory.
-3. Edit the existing `.github/workflows/publish-image.yml` and replace the full content with `PUBLISH_IMAGE_WORKFLOW.txt` from this pack. Do not upload the workflow as a root file.
-4. Commit to branch `main`.
-5. Actions → latest run. First three validation stages are: required-file check, PHP syntax, regression tests. Only if all pass does the publish job build/push GHCR image.
+Upload updated Backend files to the existing GitHub repository, update `.github/workflows/publish-image.yml` if included, wait for successful Actions, then redeploy the existing Altare Docker App. Do not create a new Firebase project or delete existing production data.
 
-Expected image: `ghcr.io/mdemon5990/payment-gateway:latest` because the current repository is named `payment-gateway`.
+## Required Altare Variables
+```text
+PB_FIREBASE_DATABASE_URL=https://getway-2551b-default-rtdb.firebaseio.com
+PB_FIREBASE_SERVICE_ACCOUNT_JSON=PASTE_COMPLETE_SERVICE_ACCOUNT_JSON
+PB_KEY_PEPPER=KEEP_THE_EXACT_EXISTING_PRODUCTION_VALUE
+ADMIN_USERNAME=CHOOSE_ADMIN_USERNAME
+ADMIN_PASSWORD=SET_A_LONG_UNIQUE_PASSWORD
+PB_PUBLIC_BASE_URL=https://payment-gateway.go.altare.global
+```
 
-## 2. GHCR
-The workflow builds `linux/amd64` and publishes to GHCR using `GITHUB_TOKEN` and `packages: write`. The generated image name follows the actual repository owner/name. If package is Private, create a GitHub PAT classic with `read:packages` and add it to Altare Private Registry; never share the token. If package is Public, anyone can pull the image, and its application code can be inspected.
+Optional: `PB_WEBHOOK_DISPATCH_SECRET` only if an external cron/service will trigger webhook retries.
 
-## 3. Altare Docker App
-- App type: Docker image
-- Image: `ghcr.io/mdemon5990/payment-gateway:latest`
-- Port: `10000`
-- Start command: blank
-- Data folder: blank
-- Platform: `linux/amd64`
+Remove obsolete variables after deployment: `PB_ADMIN_USERNAME`, `PB_ADMIN_PASSWORD`, `PB_ANDROID_PACKAGE_NAME`, `PB_API_MAX_REQUESTS_PER_MINUTE`, `PB_API_DEFAULT_RATE_LIMIT_PER_MINUTE`, and `PB_APP_DEFAULT_RATE_LIMIT_PER_MINUTE`. Admin credentials now use `ADMIN_USERNAME` and `ADMIN_PASSWORD`. Package name and rate limits are source constants, not ENV.
 
-If your repository name changes, use the exact lower-case `ghcr.io/owner/repository:latest` from GitHub Packages.
+## Fixed source configuration
+- Android package: `Payment.geteway.com`.
+- Hard rate-limit ceiling: 6000 requests/minute per API key.
+- Default App Upload and Verification API rate limit: 6000/minute.
+- Admin may configure each key from 10 to 6000/minute. A key shared across 20 phones shares one quota.
 
-## 4. Variables
-Add in Altare → App → Settings → Image → Variables:
+## Admin access protection
+`/admin` shows only the sign-in page to unauthenticated users. Dashboard HTML/data and every POST action are protected by server-side session state and CSRF validation. Session cookie: HttpOnly, Secure on HTTPS, SameSite=Strict. Idle timeout: 30 minutes; absolute session lifetime: 12 hours. Admin ENV values are required; there is no default credential.
 
-- `PB_FIREBASE_DATABASE_URL` = existing RTDB URL (`https://getway-2551b-default-rtdb.firebaseio.com` only if this is still the database used by the live system)
-- `PB_FIREBASE_SERVICE_ACCOUNT_JSON` = complete service-account JSON content, safely stored in Altare only
-- `PB_KEY_PEPPER` = exact existing production value; do not rotate during migration
-- `PB_ADMIN_PASSWORD` = current admin password or a deliberate new strong one
-- `PB_PUBLIC_BASE_URL` = initially blank; backend falls back to Altare's `ALTARE_URL`
-- `TZ` = `Asia/Dhaka`
-- `PB_WEBHOOK_DISPATCH_SECRET` = optional secret for generic merchant webhook dispatch
+The PHP source remains server-side. HTML/CSS/JS that a browser must render cannot be made invisible to that authenticated browser; never place credentials, private keys, or API secrets in rendered HTML/JavaScript.
 
-No Telegram-specific ENV is required. Generic merchant webhooks remain available.
+## Capacity and multi-device notes
+- 24 SMS records are sent in one authenticated batch request; each item is idempotently processed and acknowledged.
+- Twenty phones can share one PBU key; all devices using the same key share its rate limit. Set key limit from Admin → API & Keys.
+- 6000/minute is a code-level throttle ceiling, not a measured or guaranteed Altare/Firebase throughput.
+- The current file/`flock` token bucket is shared by PHP workers within one container only. If you scale to multiple replicas, a shared Redis/Valkey limiter is required for a global per-key limit.
+- Roll out to 2 phones, then 5, then 10 and 20. Watch API latency, 429/5xx rate, pending queues, Firebase write latency and Altare CPU/RAM. Zero errors cannot be promised across different phone/OEM/network conditions.
 
-## 5. Health check and Android
-After deploy, open `https://YOUR-ACTUAL-ALTARE-DOMAIN/api/health` and confirm the API and Firebase configuration report healthy. The actual domain is assigned by Altare; do not assume a guessed domain.
-
-Android source is in the separate Android archive. In `Android/src/com/payment/bridge/BridgeConfig.java`, replace `DEFAULT_API_BASE_URL` with the exact Altare HTTPS hostname (no `/api/health` suffix), then re-import/replace source in the existing Sketchware Pro project and build a new APK. Do not create a new application/package. Keep package ID and signing key unchanged for upgrade installs.
-
-Do not delete the old Render service or Firebase data until Altare health, Firebase, admin login and Android SMS upload are all verified.
+## Health checks
+```text
+https://payment-gateway.go.altare.global/healthz
+https://payment-gateway.go.altare.global/api/health
+```
+Expect `/api/health` to return `configured:true`, `firebase:true` and the configured public URL.

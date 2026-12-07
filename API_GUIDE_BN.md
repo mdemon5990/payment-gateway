@@ -1,15 +1,15 @@
-# Payment Bridge Gateway v4.3.5 — API Guide
+# Payment Gateway API v4.4.7
 
-Base URL: the exact HTTPS domain shown by your Altare Docker App. Do not keep the old Render hostname after migration.
+Base URL: `https://payment-gateway.go.altare.global`
 
 ## Health
-`GET /api/health`
+`GET /api/health` — configured backend and Firebase check. `GET /healthz` — container liveness only.
 
-Checks the API and reports backend/Firebase configuration status. Before Android connection, the live response should show the configuration and Firebase as healthy.
+## Android SMS batch upload
+`POST /api/ingest/batch` with active PBU key and device authentication. Send 1–24 items per request. Each item requires a unique 32–64 hex `sms_key`, original `message`, `sms_sender`, and receive timestamp. Backend re-parses trusted sender IDs and does not trust client-parsed amount/TxnID. Each response result echoes its `sms_key`; client removes only that key from SQLite after `ok:true`. Same `sms_key` retry is idempotent.
 
-## Verify payment
-`GET /api/verify?apikey=YOUR_KEY&amount=500&method=bkash&txnid=ABC12345`
+## Verify
+`GET|POST /api/verify` with PBV key (header `X-API-Key` or compatible parameter). Use `txnid`, `amount`, `method` (`bkash`, `nagad`, `rocket`) according to the per-key enabled rules. New integrations should use `amount`, not legacy `ammount`.
 
-The existing API contract remains `amount` + `method` + transaction identifier + API key. `amount` is numeric; `method` is one of the supported payment methods (bKash, Nagad, Rocket). POST is also supported by the backend. Use the exact key and transaction ID produced by your payment flow.
-
-Do not put API keys in public pages, screenshots, or source control. The previous Render hostname is not the final API base after Altare deployment.
+## Limits
+Hard ceiling 6000 requests/minute per key. A shared key means all devices/integrations using it share the counter. The limit is not a guaranteed throughput measurement. `429` responses include `Retry-After`.

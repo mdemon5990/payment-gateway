@@ -4,9 +4,13 @@ on:
   push:
     branches: [main]
     paths:
-      - "Backend/**"
-      - ".github/workflows/publish-image.yml"
+      - "*.php"
+      - "Dockerfile"
+      - ".dockerignore"
+      - "htaccess.conf"
       - "VERSION.txt"
+      - "ALTARE_ENV_TEMPLATE.txt"
+      - ".github/workflows/publish-image.yml"
   workflow_dispatch:
 
 permissions:
@@ -15,11 +19,11 @@ permissions:
 
 jobs:
   validate:
-    name: PHP syntax and regression tests
+    name: Validate PHP backend
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v5
 
       - name: Set up PHP 8.3
         uses: shivammathur/setup-php@v2
@@ -28,30 +32,49 @@ jobs:
           extensions: curl, mbstring, zip
           coverage: none
 
-      - name: Check PHP syntax
+      - name: Verify required root files
         shell: bash
         run: |
           set -euo pipefail
-          find Backend -type f -name '*.php' -print0 | while IFS= read -r -d '' file; do
+          required=(index.php checkout.php merchant_webhooks.php payment_sms_parser_test.php Dockerfile htaccess.conf)
+          for file in "${required[@]}"; do
+            if [[ ! -f "$file" ]]; then
+              echo "::error file=$file::Required file is missing from repository root. Upload the contents of BACKEND_GITHUB_UPLOAD directly to the repository root."
+              exit 1
+            fi
+          done
+          echo "All required backend files are present."
+          php --version
+          php -m
+
+      - name: PHP syntax check
+        shell: bash
+        run: |
+          set -euo pipefail
+          for file in index.php checkout.php merchant_webhooks.php payment_sms_parser_test.php; do
+            echo "Checking PHP syntax: $file"
             php -l "$file"
           done
 
       - name: Run SMS parser and checkout regression tests
-        run: php Backend/tests/payment_sms_parser_test.php
+        shell: bash
+        run: |
+          set -euo pipefail
+          php -d display_errors=1 -d error_reporting=-1 payment_sms_parser_test.php
 
   publish:
-    name: Build and publish Altare-compatible image
+    name: Build and publish Altare Docker image
     needs: validate
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout source
-        uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v5
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
@@ -63,10 +86,10 @@ jobs:
         run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
 
       - name: Build and publish linux/amd64 image
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
-          context: ./Backend
-          file: ./Backend/Dockerfile
+          context: .
+          file: ./Dockerfile
           platforms: linux/amd64
           push: true
           tags: |

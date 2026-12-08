@@ -5,6 +5,7 @@ on:
     branches: [main]
     paths:
       - "Backend/**"
+      - "Android/**"
       - "*.php"
       - "Dockerfile"
       - ".dockerignore"
@@ -57,7 +58,7 @@ jobs:
           BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
         run: |
           set -euo pipefail
-          required=(index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php Dockerfile htaccess.conf .dockerignore)
+          required=(index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php admin_session_rotation_test.php transaction_claim.php transaction_claim_test.php Dockerfile htaccess.conf .dockerignore)
           for file in "${required[@]}"; do
             if [[ ! -f "$BACKEND_DIR/$file" ]]; then
               echo "::error file=$BACKEND_DIR/$file::Required backend file is missing."
@@ -74,7 +75,7 @@ jobs:
           BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
         run: |
           set -euo pipefail
-          for file in index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php; do
+          for file in index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php admin_session_rotation_test.php transaction_claim.php transaction_claim_test.php; do
             echo "Checking PHP syntax: $BACKEND_DIR/$file"
             php -l "$BACKEND_DIR/$file"
           done
@@ -88,6 +89,18 @@ jobs:
           php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/payment_sms_parser_test.php"
           php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/rate_limit_test.php"
           php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/admin_security_test.php"
+          php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/admin_session_rotation_test.php"
+          php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/transaction_claim_test.php"
+
+      - name: Validate Android manifest components
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -d Android ]]; then
+            python3 Android/tools/manifest_component_test.py
+          else
+            echo "::warning::Android source not present in this backend-only repository upload."
+          fi
 
   publish:
     name: Build and publish Altare Docker image

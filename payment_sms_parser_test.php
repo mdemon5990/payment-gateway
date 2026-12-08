@@ -1,8 +1,8 @@
 <?php
-/**
- * Offline regression tests for server-authoritative SMS parsing and checkout options.
- * Run: php Backend/tests/payment_sms_parser_test.php
- */
+
+
+
+
 define('PB_BOOTSTRAPPED', true);
 $GLOBALS['PB_TEST_FB'] = [];
 function u_lower(string $value): string { return strtolower($value); }
@@ -38,7 +38,7 @@ foreach ($fixtures as $i => $fixture) {
     if (!$passed) $failures[] = 'Fixture ' . ($i + 1) . ' failed: ' . json_encode($parsed, JSON_UNESCAPED_UNICODE);
 }
 
-// Debit and ambiguous Cash-Out must never be treated as an incoming credit.
+
 $debit = pb_gateway_parse_sms('You have sent Tk 500.00 to 01712345678. TrxID DEBIT1234 at 02/12/2026 21:30.');
 if (empty($debit['ok']) || ($debit['direction'] ?? '') !== 'debit') $failures[] = 'Explicit debit was not detected safely.';
 $ambiguous = pb_gateway_parse_sms('Cash Out Tk 500.00 successful. TrxID AMBIG1234 at 02/12/2026 21:30.');
@@ -46,7 +46,7 @@ if (!empty($ambiguous['ok']) || ($ambiguous['direction'] ?? '') !== 'unknown') $
 $otp = pb_gateway_parse_sms('Your OTP is 123456. TrxID FAKE1234 Tk 500');
 if (!empty($otp['ok'])) $failures[] = 'Sensitive OTP SMS was not rejected.';
 
-// Sender allowlist is exact-match only and is case-insensitive.
+
 $GLOBALS['PB_TEST_FB']['settings/hosted_checkout'] = [
     'sms_sender_allowlist' => ['bkash'=>['bKash','16247'],'nagad'=>['NAGAD','16167'],'rocket'=>['DBBL','16216']]
 ];
@@ -54,7 +54,7 @@ if (pb_checkout_sender_method('bkash') !== 'bkash') $failures[] = 'Exact bKash s
 if (pb_checkout_sender_method('NAGAD') !== 'nagad') $failures[] = 'Exact Nagad sender allowlist match failed.';
 if (pb_checkout_sender_method('Fake-bKash') !== '') $failures[] = 'Non-allowlisted sender was trusted.';
 
-// Account/QR serial ordering remains deterministic.
+
 $config = pb_checkout_defaults();
 $config['methods']['bkash']['enabled'] = true;
 $config['methods']['bkash']['accounts']['personal'] = ['enabled'=>true,'label'=>'PERSONAL','number'=>'01711111111','collector_sim_number'=>'01711111111','instructions'=>'','sort_order'=>20];

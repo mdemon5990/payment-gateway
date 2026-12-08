@@ -1,10 +1,10 @@
 <?php
 declare(strict_types=1);
-/**
- * Per-key token bucket. flock() serializes updates across Apache workers in one
- * Docker container. This is intentionally fail-closed. For multiple replicas,
- * replace this file store with shared Redis/Valkey to get one global bucket.
- */
+
+
+
+
+
 function pb_token_bucket_rate_limit(string $scope, string $keyHash, int $requestedLimit=0, int $defaultLimit=6000, int $maxLimit=6000, ?string $directory=null): array {
     $maxLimit=max(10,min(6000,$maxLimit));
     $defaultLimit=max(10,min($maxLimit,$defaultLimit));

@@ -1,10 +1,10 @@
 <?php
-// Hosted checkout module. This file is included by Backend/index.php; direct access is blocked.
+
 if (!defined('PB_BOOTSTRAPPED')) { http_response_code(404); exit; }
 
 function pb_checkout_default_sms_senders(): array {
-    // Common sender IDs only. Banks/MFS providers may use different IDs by route/SIM;
-    // administrators must add the exact originating address seen on their own device.
+    
+    
     return [
         'bkash' => ['bkash', '16247'],
         'nagad' => ['nagad', '16167'],
@@ -53,7 +53,7 @@ function pb_checkout_settings(): array {
     $saved = fb_get('settings/hosted_checkout');
     if (!is_array($saved)) $saved = [];
     $settings = array_replace_recursive($defaults, $saved);
-    // Migrate the previous Merchant account label to the requested Agent account type.
+    
     foreach (['bkash', 'nagad', 'rocket'] as $method) {
         $savedAccounts = $saved['methods'][$method]['accounts'] ?? [];
         if (is_array($savedAccounts) && !isset($savedAccounts['agent']) && isset($savedAccounts['merchant']) && is_array($savedAccounts['merchant'])) {
@@ -89,11 +89,11 @@ function pb_checkout_settings(): array {
         $settings['sms_sender_allowlist'][$method] = array_values($clean);
     }
     $qr = is_array($settings['bangla_qr'] ?? null) ? $settings['bangla_qr'] : $defaults['bangla_qr'];
-    $qr['mode'] = 'static'; // Dynamic amount QR requires an acquirer API, not a static image.
+    $qr['mode'] = 'static'; 
     $qr['image_url'] = pb_checkout_https_url((string)($qr['image_url'] ?? ''));
     $qr['sort_order'] = max(1, min(999, (int)($qr['sort_order'] ?? 99)));
     $settings['bangla_qr'] = array_replace($defaults['bangla_qr'], $qr);
-    // Contact/support fields from older versions are deliberately not used by this checkout page.
+    
     unset($settings['support_note'], $settings['support_whatsapp'], $settings['support_email'], $settings['support_phone'], $settings['customer_phone'], $settings['customer_email']);
     $settings['verify_sender_number'] = false;
     $settings['verify_recipient_sim'] = false;
@@ -120,7 +120,7 @@ function pb_gateway_normalize_sms_digits(string $value): string {
     ]);
 }
 
-/** Parse supported bKash/Nagad/Rocket SMS variants on the server. The SMS origin is trusted separately. */
+
 function pb_gateway_parse_sms(string $body): array {
     $body = pb_gateway_normalize_sms_digits(trim($body));
     $lower = u_lower($body);
@@ -161,9 +161,9 @@ function pb_gateway_parse_sms(string $body): array {
     elseif (preg_match('/send\s+money|p2p/i', $body)) $type = 'send_money';
     elseif (preg_match('/\bpayment\b/i', $body)) $type = 'payment';
 
-    // Direction is intentionally conservative. The 'from A/C/number' pattern in
-    // agent-side Cash-Out notices means the agent's account received funds; a
-    // 'to' pattern is debit. Ambiguous Cash-Out messages remain ineligible.
+    
+    
+    
     $direction = 'unknown';
     if ($hasDebit && !$hasReceived) $direction = 'debit';
     elseif ($hasQr && $hasReceived) $direction = 'credit';
@@ -204,8 +204,8 @@ function pb_checkout_https_url(string $value, bool $allowLocalHttp = false): str
 }
 
 function pb_checkout_public_base_url(): string {
-    // Prefer the operator's explicit canonical URL. Altare injects ALTARE_URL
-    // into Docker Apps.
+    
+    
     $base = trim(envv('PB_PUBLIC_BASE_URL'));
     if ($base === '') $base = trim(envv('ALTARE_URL'));
     if ($base !== '') {
@@ -216,8 +216,8 @@ function pb_checkout_public_base_url(): string {
         if ($safe === '') return '';
         return rtrim($safe, '/');
     }
-    // Do not derive a public payment origin from an arbitrary Host header.
-    // A canonical platform URL must be configured in production; never trust an arbitrary Host header.
+    
+    
     $host = strtolower(trim((string)($_SERVER['HTTP_HOST'] ?? '')));
     if (!preg_match('/^(localhost|127\.0\.0\.1)(:\d{1,5})?$/', $host)) return '';
     $https = (!empty($_SERVER['HTTPS']) && $_SERVER['HTTPS'] !== 'off') || (($_SERVER['HTTP_X_FORWARDED_PROTO'] ?? '') === 'https');
@@ -378,7 +378,7 @@ function pb_checkout_get_session(string $token): array {
     return ['hash' => $hash, 'path' => pb_checkout_session_path($hash), 'record' => $record];
 }
 
-/** Internal lookup by an already-hashed session identifier; never accepts a customer bearer token. */
+
 function pb_checkout_get_session_by_hash(string $hash): array {
     if (!preg_match('/^[a-f0-9]{64}$/', $hash)) return [];
     $record = fb_get(pb_checkout_session_path($hash));
@@ -386,10 +386,10 @@ function pb_checkout_get_session_by_hash(string $hash): array {
     return ['hash' => $hash, 'path' => pb_checkout_session_path($hash), 'record' => $record];
 }
 
-/**
- * Recover a crash window where the payment transaction was atomically consumed,
- * but the separate checkout-session status PATCH did not finish.
- */
+
+
+
+
 function pb_checkout_reconcile_session(array $session): array {
     $record = is_array($session['record'] ?? null) ? $session['record'] : [];
     $status = strtolower((string)($record['status'] ?? ''));
@@ -408,8 +408,8 @@ function pb_checkout_reconcile_session(array $session): array {
             || !hash_equals((string)($session['hash'] ?? ''), (string)($payment['checkout_session_hash'] ?? ''))
             || strtoupper((string)($payment['txn_id'] ?? '')) !== $txnId
             || strtolower((string)($payment['method'] ?? '')) !== $method) return $session;
-        // Do not let stale-lease recovery reopen a session after its payment
-        // was already consumed, even if the session PATCH below fails.
+        
+        
         $session['_reconcile_consumed'] = true;
         $patch = [
             'status' => 'paid',
@@ -438,7 +438,7 @@ function pb_checkout_reconcile_session(array $session): array {
     return $session;
 }
 
-/** Reopen a stale verify lease only after the matching transaction lookup succeeded. */
+
 function pb_checkout_recover_stale_session(array $session): array {
     if (!empty($session['_reconcile_consumed']) || empty($session['_reconcile_check_ok'])) return $session;
     $path = (string)($session['path'] ?? '');
@@ -471,7 +471,7 @@ function pb_checkout_recover_stale_session(array $session): array {
     return $session;
 }
 
-/** Mark an expired open session using an ETag compare-and-swap, never overwriting a concurrent verify. */
+
 function pb_checkout_refresh_expiry(array $session): array {
     $path = (string)($session['path'] ?? '');
     if ($path === '') return $session;
@@ -505,7 +505,7 @@ function pb_checkout_refresh_expiry(array $session): array {
     return $session;
 }
 
-/** Cancel only an open session, using Firebase ETag compare-and-swap. */
+
 function pb_checkout_cancel_session(string $sessionHash, bool $admin = false): array {
     if (!preg_match('/^[a-f0-9]{64}$/', $sessionHash)) return ['http_code'=>404, 'ok'=>false, 'status'=>'not_found', 'message'=>'Checkout session not found.'];
     $path = pb_checkout_session_path($sessionHash);
@@ -609,7 +609,7 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
             'logo_url' => (string)$settings['logo_url'],
             'payment_note' => (string)$settings['payment_note'],
             'bangla_qr' => is_array($settings['bangla_qr'] ?? null) ? $settings['bangla_qr'] : [],
-            // The new customer checkout never collects a phone number.
+            
             'verify_sender_number' => false,
             'verify_recipient_sim' => false,
             'wait_seconds' => max(0, min(60, (int)($key['record']['wait_seconds'] ?? $settings['wait_seconds']))),
@@ -622,15 +622,15 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
     ];
     $sessionPath = pb_checkout_session_path($tokenHash);
     if (!fb_create_only($sessionPath, $session)) throw new RuntimeException('Could not create checkout session. Retry safely.');
-    // A merchant order_id is unique per key. The session is created first; a losing concurrent duplicate is removed.
+    
     $merchantOrderPath = 'merchant_orders/' . (string)$key['hash'] . '/' . hash('sha256', strtoupper($invoiceId));
     $tokenCipher = function_exists('encrypt_admin_key') ? encrypt_admin_key($token) : [];
     $orderIndex = [
         'order_id' => $invoiceId, 'session_hash' => $tokenHash,
         'created_at' => time(), 'source' => $source
     ];
-    // Keep a recoverable token encrypted at rest. This makes safe retries idempotent
-    // if a merchant misses the first HTTP response.
+    
+    
     if ($tokenCipher) {
         $orderIndex['session_token_cipher'] = $tokenCipher['secret_cipher'];
         $orderIndex['session_token_iv'] = $tokenCipher['secret_iv'];
@@ -796,7 +796,7 @@ function pb_checkout_lock_context(): string {
     if ($status === 'verifying') {
         $started = (int)($record['verify_started_at'] ?? 0);
         if ($started > 0 && time() - $started < 180) return 'processing';
-        // Recover a stale verification lease after a worker/container interruption.
+        
     } elseif ($status !== 'open') return 'processing';
     $etag = trim((string)($read['headers']['etag'] ?? ''));
     if ($etag === '') return 'service_unavailable';
@@ -833,7 +833,7 @@ function pb_checkout_finish_context(bool $success, string $result, ?array $recor
         $current = $read['json'];
         if (strtolower((string)($current['status'] ?? '')) !== 'verifying'
             || !hash_equals($attemptId, (string)($current['verify_attempt_id'] ?? ''))) {
-            // A newer worker or reconciliation now owns this session. Never overwrite it.
+            
             $ctx['locked'] = false;
             return;
         }

@@ -1,16 +1,7 @@
-# Required secrets/settings in Altare Variables. Never commit real values.
-PB_FIREBASE_DATABASE_URL=https://getway-2551b-default-rtdb.firebaseio.com
-PB_FIREBASE_SERVICE_ACCOUNT_JSON=PASTE_COMPLETE_SERVICE_ACCOUNT_JSON
-PB_KEY_PEPPER=KEEP_THE_EXACT_EXISTING_PRODUCTION_VALUE
-ADMIN_USERNAME=CHOOSE_ADMIN_USERNAME
-ADMIN_PASSWORD=SET_A_LONG_UNIQUE_PASSWORD
-
-# Recommended public URL for hosted checkout and health response
+PB_FIREBASE_DATABASE_URL=https://YOUR-PROJECT-default-rtdb.firebaseio.com
+PB_FIREBASE_SERVICE_ACCOUNT_JSON={"type":"service_account","project_id":"..."}
+PB_KEY_PEPPER=KEEP_THE_EXISTING_PRODUCTION_VALUE
+ADMIN_USERNAME=YOUR_ADMIN_USERNAME
+ADMIN_PASSWORD=CHANGE_TO_A_LONG_RANDOM_PASSWORD
 PB_PUBLIC_BASE_URL=https://payment-gateway.go.altare.global
-
-# Optional: only if an external service will call the protected webhook dispatcher
-PB_WEBHOOK_DISPATCH_SECRET=OPTIONAL_RANDOM_32_PLUS_CHARACTER_SECRET
-
-# Not ENV: package name and 6000/minute API limits are hardcoded in Backend/index.php.
-# Android package: Payment.geteway.com
-# Maximum per-key request limit: 6000/minute
+TZ=Asia/Dhaka

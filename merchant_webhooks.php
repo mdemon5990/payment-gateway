@@ -1,6 +1,6 @@
 <?php
-// Merchant webhook delivery only.
-// Included by Backend/index.php only; all secrets remain in Altare App Variables/Firebase encrypted records.
+
+
 if (!defined('PB_BOOTSTRAPPED')) { http_response_code(404); exit; }
 
 function pb_checkout_webhook_secret(array $keyRecord): string {
@@ -12,7 +12,7 @@ function pb_checkout_webhook_secret(array $keyRecord): string {
     return decrypt_admin_key($copy);
 }
 
-/** Resolve and pin a public IPv4 destination to reduce DNS-rebinding/SSRF risk. */
+
 function pb_checkout_webhook_target(string $url): array {
     $parts = parse_url($url);
     if (!is_array($parts) || strtolower((string)($parts['scheme'] ?? '')) !== 'https'
@@ -172,8 +172,8 @@ function pb_checkout_on_paid(array $session): void {
 function pb_checkout_dispatch_pending_webhooks(int $limit = 10): int {
     $batchSize = max(1, min(50, $limit));
     $rows = [];
-    // Query pending + stale sending rows by indexed status. Scanning the oldest
-    // created_at entries would eventually starve newer pending deliveries.
+    
+    
     foreach (['pending', 'sending'] as $wantedStatus) {
         $batch = fb_query('checkout_webhooks', [
             'orderBy' => '"status"',

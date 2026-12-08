@@ -13,6 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl libcurl4-o
     && printf '\nmemory_limit=256M\ndisplay_errors=Off\nlog_errors=On\nerror_log=/proc/self/fd/2\nmax_execution_time=900\nmax_input_time=900\ndefault_socket_timeout=180\nupload_max_filesize=128M\npost_max_size=140M\nmax_file_uploads=2\nexpose_php=Off\n' > /usr/local/etc/php/conf.d/payment-bridge.ini \
     && rm -rf /var/lib/apt/lists/*
 COPY rate_limit.php /var/www/html/rate_limit.php
+COPY transaction_claim.php /var/www/html/transaction_claim.php
 COPY index.php /var/www/html/index.php
 COPY checkout.php /var/www/html/checkout.php
 COPY merchant_webhooks.php /var/www/html/merchant_webhooks.php

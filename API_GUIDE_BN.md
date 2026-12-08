@@ -1,15 +1,19 @@
-# Payment Gateway API v4.4.7
+# Payment Gateway API 4.5.1
 
 Base URL: `https://payment-gateway.go.altare.global`
 
 ## Health
-`GET /api/health` — configured backend and Firebase check. `GET /healthz` — container liveness only.
+- `GET /healthz` — container liveness.
+- `GET /api/health` — backend configuration and Firebase reachability.
 
 ## Android SMS batch upload
-`POST /api/ingest/batch` with active PBU key and device authentication. Send 1–24 items per request. Each item requires a unique 32–64 hex `sms_key`, original `message`, `sms_sender`, and receive timestamp. Backend re-parses trusted sender IDs and does not trust client-parsed amount/TxnID. Each response result echoes its `sms_key`; client removes only that key from SQLite after `ok:true`. Same `sms_key` retry is idempotent.
+`POST /api/ingest/batch` requires an active PBU key and device authentication. Send 1–24 messages per request. Each item requires a unique `sms_key`, original `message`, `sms_sender` and receive timestamp. The backend parses the original message and does not trust client-supplied amount or TxnID. Each result echoes `sms_key`; Android removes only acknowledged items from SQLite. Repeating the same `sms_key` is idempotent.
 
-## Verify
-`GET|POST /api/verify` with PBV key (header `X-API-Key` or compatible parameter). Use `txnid`, `amount`, `method` (`bkash`, `nagad`, `rocket`) according to the per-key enabled rules. New integrations should use `amount`, not legacy `ammount`.
+## Payment verification
+`GET` or `POST /api/verify` accepts a PBV key via `X-API-Key` or the compatible key parameter. Use `txnid`, `amount` and `method` (`bkash`, `nagad`, `rocket`) according to the rules enabled for that key. New integrations should use `amount`; the legacy spelling `ammount` remains accepted for compatibility.
 
 ## Limits
-Hard ceiling 6000 requests/minute per key. A shared key means all devices/integrations using it share the counter. The limit is not a guaranteed throughput measurement. `429` responses include `Retry-After`.
+The hard limit is 6000 requests/minute per API key. Clients sharing a key share its quota. A configured limit is not a throughput guarantee. A `429` response includes `Retry-After`.
+
+## Concurrent TxnID handling
+A global create-only Firebase claim is stored at `verification_txn_claims/<sha256(UPPERCASE_TXNID)>`. The first request to atomically create the claim may consume the payment. Concurrent requests using the same TxnID, even from another method or API key, return duplicate. Admin release is audited, compare-and-swap protected and should only be used after manual payment reconciliation.

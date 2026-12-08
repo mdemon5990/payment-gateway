@@ -2,8 +2,9 @@
 declare(strict_types=1);
 date_default_timezone_set('Asia/Dhaka');
 require_once __DIR__ . '/rate_limit.php';
+require_once __DIR__ . '/transaction_claim.php';
 
-// Fixed application configuration: keep these settings in source control, not Altare ENV.
+
 const APP_PACKAGE_NAME = 'Payment.geteway.com';
 const API_RATE_LIMIT_HARD_MAX_PER_MINUTE = 6000;
 const API_RATE_LIMIT_DEFAULT_PER_MINUTE = 6000;
@@ -25,6 +26,7 @@ function secret_pepper(): string {
 }
 function pb_admin_username(): string { return envv('ADMIN_USERNAME'); }
 function pb_admin_password(): string { return envv('ADMIN_PASSWORD'); }
+function pb_admin_credential_fingerprint(): string { return hash_hmac('sha256', pb_admin_username() . "\0" . pb_admin_password(), secret_pepper()); }
 function pb_rate_limit_ceiling(): int { return API_RATE_LIMIT_HARD_MAX_PER_MINUTE; }
 function pb_app_rate_limit_default(): int { return APP_RATE_LIMIT_DEFAULT_PER_MINUTE; }
 function config_ready(): bool {
@@ -183,8 +185,8 @@ function fb_request_target(int $slot, string $method, string $path, $payload = n
     $method = strtoupper($method);
     $budget = max(0.15, min(180.0, $timeoutSeconds));
     $deadline = microtime(true) + $budget;
-    // GET is read-only; PATCH here sets absolute values and is idempotent.
-    // Never blindly retry POST or conditional PUT writes.
+    
+    
     $retrySafe = in_array($method, ['GET', 'PATCH'], true);
     $maxAttempts = $retrySafe ? 4 : 1;
     $lastError = '';
@@ -267,14 +269,14 @@ function fb_delete(string $path): void {
     if ($r['code'] < 200 || $r['code'] >= 300) throw new RuntimeException('Firebase delete failed at ' . $path . ' (HTTP ' . $r['code'] . ').');
 }
 function fb_create_only_target(int $slot, string $path, array $data): bool {
-    // Firebase defines the literal null_etag precondition for creating only when
-    // the target is empty. A 412 means another request already created the node.
-    // print=silent cuts response bandwidth; it does not weaken the atomic condition.
+    
+    
+    
     $write = fb_request_target($slot, 'PUT', $path, $data, ['If-Match: null_etag'], ['print' => 'silent'], 8.0);
     if ($write['code'] === 412) return false;
     if ($write['code'] >= 200 && $write['code'] < 300) return true;
-    // Compatibility fallback only for a server/proxy rejecting this conditional
-    // request syntax. The fallback retains the original ETag compare-and-swap.
+    
+    
     if ($write['code'] !== 400 && $write['code'] !== 405) {
         throw new RuntimeException('Firebase atomic create failed (HTTP ' . $write['code'] . ').');
     }
@@ -314,8 +316,8 @@ function add_sharded_totals(string $root, array $delta, float $timeoutSeconds = 
     fb_atomic_add($root . '/shards/' . $shard, $delta, 2, $timeoutSeconds);
 }
 function add_sharded_totals_single(string $root, array $delta, float $timeoutSeconds = 0.8): void {
-    // Best-effort metrics use one atomic server-side increment PATCH instead of
-    // a slower GET/ETag/PUT pair. The write is never replayed after ambiguity.
+    
+    
     $base = rtrim(envv('PB_FIREBASE_DATABASE_URL'), '/');
     if ($base === '') throw new RuntimeException('Primary Firebase database URL is not configured.');
     $shard = sprintf('%02d', random_int(0, 31));
@@ -348,9 +350,9 @@ function add_sharded_totals_single(string $root, array $delta, float $timeoutSec
     }
 }
 function add_sharded_totals_pair(string $firstRoot, string $secondRoot, array $delta, float $timeoutSeconds = 1.5): void {
-    // One atomic Firebase multi-location PATCH updates both report periods. Each
-    // field uses the server-side increment transform, so concurrent devices do
-    // not overwrite one another. This non-idempotent PATCH is sent exactly once.
+    
+    
+    
     $base = rtrim(envv('PB_FIREBASE_DATABASE_URL'), '/');
     if ($base === '') throw new RuntimeException('Primary Firebase database URL is not configured.');
     $updates = [];
@@ -382,8 +384,8 @@ function add_sharded_totals_pair(string $firstRoot, string $secondRoot, array $d
     $body = curl_exec($ch); $code = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
     $errno = (int)curl_errno($ch); $error = curl_error($ch); curl_close($ch);
     if ($body === false || $code < 200 || $code >= 300) {
-        // Do not retry a server-side increment after an ambiguous transport error;
-        // retrying could count the same already-committed event twice.
+        
+        
         throw new RuntimeException('Atomic report increment failed (HTTP ' . $code . ', cURL ' . $errno . '): ' . $error);
     }
 }
@@ -483,6 +485,9 @@ function update_device_seen(string $deviceId, array $body, string $keyHash, stri
         'last_sms_synced_at' => max(0, (int)($body['last_sms_synced_at'] ?? ($old['last_sms_synced_at'] ?? 0))),
         'last_sync_error' => u_substr(trim((string)($body['last_sync_error'] ?? ($old['last_sync_error'] ?? ''))), 0, 220),
         'android_sdk' => max(0, min(100, (int)($body['android_sdk'] ?? 0))),
+        'permission_sim_info' => !empty($body['permission_sim_info']),
+        'sim_count' => max(0, min(8, (int)($body['sim_count'] ?? ($old['sim_count'] ?? 0)))),
+        'sim_info' => is_array($body['sim_info'] ?? null) ? array_slice(array_map(function($item) { if (!is_array($item)) return []; return ['slot'=>u_substr(trim((string)($item['slot'] ?? 'unknown')),0,12),'label'=>u_substr(trim((string)($item['label'] ?? '')),0,48),'carrier'=>u_substr(trim((string)($item['carrier'] ?? '')),0,64)]; }, $body['sim_info']),0,8) : ($old['sim_info'] ?? []),
         'first_seen' => (int)($old['first_seen'] ?? $now),
         'last_seen' => $now,
         'last_login_at' => $state === 'logged_in' ? $now : (int)($old['last_login_at'] ?? 0),
@@ -490,7 +495,7 @@ function update_device_seen(string $deviceId, array $body, string $keyHash, stri
         'last_heartbeat_at' => $state === 'active' ? $now : (int)($old['last_heartbeat_at'] ?? 0)
     ];
     if (empty($body['location_sharing_enabled'])) {
-        // Explicit opt-out removes the last stored coordinates from Firebase.
+        
         $record['location_latitude'] = null;
         $record['location_longitude'] = null;
         $record['location_accuracy_m'] = null;
@@ -565,8 +570,8 @@ function process_ingest_item(array $auth, array $item, array $body): array {
     $smsSender = trim((string)($item['sms_sender'] ?? ''));
     $rawSmsBody = (string)($item['message'] ?? '');
     if (!preg_match('/^[a-f0-9]{32,64}$/', $smsKey)) throw new InvalidArgumentException('Invalid SMS idempotency key.');
-    // The backend decides sender trust, provider, transaction amount, TxnID and direction.
-    // Never trust parser fields sent by the Android client for wallet credit.
+    
+    
     $trustedMethod = function_exists('pb_checkout_sender_method') ? pb_checkout_sender_method($smsSender) : '';
     $senderVerified = $trustedMethod !== '';
     $method = $senderVerified ? $trustedMethod : $reportedMethod;
@@ -697,7 +702,7 @@ function process_ingest_item(array $auth, array $item, array $body): array {
             $reportTotals = [];
         }
     }
-    // SMS counts include provider messages with missing transaction IDs/amounts too.
+    
     if ($smsSaved) $reportTotals['sms_count'] = 1;
     if ($duplicateEventSaved) $reportTotals['duplicate_txn_count'] = 1;
     if ($reportTotals) {
@@ -799,8 +804,8 @@ function add_api_metric(string $result, string $keyHash = ''): void {
         $delta[$prefix . 'requests'] = 1;
         $delta[$prefix . $field] = 1;
     }
-    // A single daily aggregate write pair per request keeps Firebase traffic lower.
-    // Admin period reports fold the selected day keys into one read.
+    
+    
     try { add_sharded_totals_single('metrics/api_daily/' . $day, $delta, 0.8); } catch (Throwable $ignored) {}
 }
 function purge_api_key_metrics(string $keyHash): void {
@@ -1001,15 +1006,15 @@ function query_candidates_direct(string $txnId, float $timeoutSeconds = 2.5): ar
     if ($errors && $retryMethods) {
         $remaining = $deadline - microtime(true);
         if ($remaining >= 0.25) {
-            // Retry transient/timeout paths together, not sequentially, within the
-            // same overall deadline. Permanent identity errors are not retried.
+            
+            
             [$retryResults, $retryErrors] = firebase_transaction_read_wave($base, $token, $txnId, $retryMethods, $remaining);
             foreach ($retryResults as $method => $result) { $results[$method] = $result; unset($errors[$method]); }
             foreach ($retryErrors as $method => $error) $errors[$method] = $error;
         }
     }
-    // A negative result is valid only after all three deterministic method reads
-    // completed successfully. Partial Firebase errors must never become not_found.
+    
+    
     if ($errors || count($results) !== 3) {
         throw new RuntimeException('Authoritative transaction lookup incomplete: ' . implode('; ', $errors));
     }
@@ -1018,9 +1023,9 @@ function query_candidates_direct(string $txnId, float $timeoutSeconds = 2.5): ar
     return $candidates;
 }
 function query_candidates_for_txn(string $txnId, float $timeoutSeconds, bool $allowLegacyFallback = true): array {
-    // The deterministic payment_transactions keys are the source of truth.
-    // Index nodes are only accelerators and may be absent if an earlier index
-    // PATCH was interrupted after the transaction itself had been stored.
+    
+    
+    
     return query_candidates_direct($txnId, $timeoutSeconds);
 }
 function api_verify(array $input): void {
@@ -1052,8 +1057,8 @@ function api_verify(array $input): void {
     }
     $settings['wait_seconds'] = max(0, min(60, (int)($keyRecord['wait_seconds'] ?? $settings['wait_seconds'])));
     $settings['poll_interval_ms'] = max(150, min(3000, (int)($keyRecord['poll_interval_ms'] ?? $settings['poll_interval_ms'])));
-    // Each PBV key may override global verification rules independently.
-    // Explicit false values are respected; legacy keys inherit the global defaults.
+    
+    
     $checks = [
         'number' => !empty($keyRecord['verify_number'] ?? $settings['verify_number']),
         'amount' => !empty($keyRecord['verify_amount'] ?? $settings['verify_amount']),
@@ -1065,7 +1070,7 @@ function api_verify(array $input): void {
         json_out(403, ['status'=>false, 'result'=>'wrong_key_type', 'message'=>'PBM Merchant keys are restricted to Hosted Checkout APIs.']);
     }
     if ($isHostedCheckout) {
-        // Checkout amount, method and TxnID are always enforced from the server-owned session.
+        
         $checks = ['number' => !empty($GLOBALS['PB_CHECKOUT_VERIFY_CONTEXT']['verify_number']), 'amount' => true, 'txn_id' => true, 'method' => true];
         $settings['wait_seconds'] = (int)($GLOBALS['PB_CHECKOUT_VERIFY_CONTEXT']['wait_seconds'] ?? $settings['wait_seconds']);
         $settings['poll_interval_ms'] = (int)($GLOBALS['PB_CHECKOUT_VERIFY_CONTEXT']['poll_interval_ms'] ?? $settings['poll_interval_ms']);
@@ -1081,7 +1086,7 @@ function api_verify(array $input): void {
     if ($txnId === '' || strlen($txnId) > 100 || !preg_match('/^[A-Z0-9_-]+$/', $txnId)) json_out(422, ['status' => false, 'result' => 'invalid_request', 'message' => 'A valid txnid is required for lookup.']);
     if ($checks['amount'] && $amountPresent && ($amount < 0 || $amount > 100000000)) json_out(422, ['status' => false, 'result' => 'invalid_request', 'message' => 'Invalid amount.']);
     if ($checks['method'] && !in_array($method, ['bkash', 'nagad', 'rocket'], true)) json_out(422, ['status' => false, 'result' => 'invalid_request', 'message' => 'A valid method is required.']);
-    // When a comparison switch is OFF, its optional GET/POST value is intentionally ignored.
+    
     if (!$checks['amount']) { $amountPresent = false; $amount = null; }
     if (!$checks['method']) $method = '';
     if (!$checks['number']) $number = '';
@@ -1143,6 +1148,7 @@ function api_verify(array $input): void {
             error_log('[PB_VERIFY_LOOKUP] ' . $lastLookupError);
             $candidates = [];
         }
+        $allTxnCandidates = $candidates;
         if (count($candidates) > 1) {
             if ($checks['method']) {
                 $methodCandidates = array_values(array_filter($candidates, function ($candidate) use ($method) {
@@ -1160,8 +1166,15 @@ function api_verify(array $input): void {
             if (strtoupper((string)($record['txn_id'] ?? '')) !== $txnId) {
                 verify_response(false, 'not_found', 'Transaction ID not found.', null, ['code'=>'TXNID_NOT_FOUND']);
             }
-            if (!empty($record['verification_consumed']) || in_array(strtolower((string)($record['status'] ?? 'unused')), ['used', 'success', 'verified', 'refunded'], true)) {
+            if (pb_verification_claim_consumed($record)) {
                 verify_response(false, 'duplicate', 'Transaction already consumed by a successful verification. This TxnID cannot be used again.', $record);
+            }
+            foreach ($allTxnCandidates as $otherCandidate) {
+                if ((string)($otherCandidate['key'] ?? '') === (string)($candidate['key'] ?? '')) continue;
+                $otherRecord = is_array($otherCandidate['record'] ?? null) ? $otherCandidate['record'] : [];
+                if (pb_verification_claim_consumed($otherRecord)) {
+                    verify_response(false, 'duplicate', 'This TxnID was already consumed by an earlier verification under another payment method.', $otherRecord);
+                }
             }
             if ($isHostedCheckout && strtolower((string)($record['direction'] ?? '')) !== 'credit') {
                 verify_response(false, 'mismatch', 'The transaction is not an incoming payment. Only received payments can complete hosted checkout.', $record, ['checks'=>['direction'=>false]]);
@@ -1194,28 +1207,84 @@ function api_verify(array $input): void {
                 if (!empty($record['verification_consumed']) || in_array(strtolower((string)($record['status'] ?? '')), ['used','success','verified','refunded'], true)) verify_response(false, 'duplicate', 'Transaction already consumed by a successful verification.', $record);
                 verify_response(false, 'mismatch', 'Transaction found, but one or more enabled values do not match.', $record, ['checks' => $matches]);
             }
-            // No success can be returned without a conditional write. The ETag makes
-            // the first successful verifier the only request able to consume this payment.
-            if (trim((string)($candidate['etag'] ?? '')) === '') {
-                verify_response(false, 'service_unavailable', 'Could not obtain an atomic transaction lock. Retry safely.', $record);
+            $claimRequestId = bin2hex(random_bytes(16));
+            try {
+                $globalClaim = pb_verification_claim_acquire($txnId, $candidate, $claimRequestId);
+            } catch (Throwable $claimError) {
+                error_log('[PB_VERIFY_CLAIM] ' . get_class($claimError) . ': ' . substr($claimError->getMessage(), 0, 200));
+                verify_response(false, 'service_unavailable', 'Could not reserve this TxnID safely. Retry shortly.', $record);
             }
-            $nowVerified = time();
+            if (empty($globalClaim['acquired'])) {
+                verify_response(false, 'duplicate', 'This TxnID is already being verified or was consumed by an earlier request.', $record, ['claim_status'=>(string)($globalClaim['claim']['status'] ?? 'processing')]);
+            }
+            $claimPath = (string)$globalClaim['path'];
             $record['status'] = 'used';
             $record['verification_consumed'] = true;
-            $record['verification_consumed_at'] = $nowVerified;
-            $record['verified_at'] = $nowVerified;
+            $record['verification_consumed_at'] = time();
+            $record['verified_at'] = time();
             $record['verification_source'] = $isHostedCheckout ? 'hosted_checkout' : 'api';
             if ($isHostedCheckout) $record['checkout_session_hash'] = (string)($GLOBALS['PB_CHECKOUT_VERIFY_CONTEXT']['token_hash'] ?? '');
             $record['verification_key_hint'] = (string)($key['record']['key_hint'] ?? '');
+            $record['verification_claim_id'] = $claimRequestId;
             $record['verify_attempt_count'] = (int)($record['verify_attempt_count'] ?? 0) + 1;
-            $record['last_verify_attempt_at'] = $nowVerified;
-            $write = fb_request('PUT', $candidate['path'], $record, ['If-Match: ' . $candidate['etag']], [], 3.0);
-            if ($write['code'] === 412) {
-                $again = query_candidate((string)$record['method'], $txnId, 2.0);
-                if ($again && (!empty($again['record']['verification_consumed']) || in_array(strtolower((string)($again['record']['status'] ?? '')), ['used', 'success', 'verified', 'refunded'], true))) verify_response(false, 'duplicate', 'Transaction already consumed by another successful verification.', $again['record']);
-                verify_response(false, 'conflict', 'Transaction changed during verification. Retry once.');
+            $record['last_verify_attempt_at'] = time();
+            $writeSucceeded = false;
+            $writeRecord = $record;
+            for ($writeAttempt = 0; $writeAttempt < 4; $writeAttempt++) {
+                $write = fb_request('PUT', $candidate['path'], $writeRecord, ['If-Match: ' . $candidate['etag']], [], 3.0);
+                if ($write['code'] >= 200 && $write['code'] < 300) {
+                    $writeSucceeded = true;
+                    break;
+                }
+                if ($write['code'] === 412 && $writeAttempt < 3) {
+                    $fresh = fb_request('GET', $candidate['path'], null, ['X-Firebase-ETag: true'], [], 2.0);
+                    if ($fresh['code'] < 200 || $fresh['code'] >= 300 || !is_array($fresh['json'])) break;
+                    $freshRecord = $fresh['json'];
+                    if (pb_verification_claim_consumed($freshRecord)) {
+                        if (hash_equals((string)($freshRecord['verification_claim_id'] ?? ''), $claimRequestId)) {
+                            $writeRecord = $freshRecord;
+                            $writeSucceeded = true;
+                        }
+                        if (!$writeSucceeded) verify_response(false, 'duplicate', 'Transaction was consumed by an earlier successful request.', $freshRecord);
+                        break;
+                    }
+                    if (strtoupper((string)($freshRecord['txn_id'] ?? '')) !== $txnId
+                        || strtolower((string)($freshRecord['method'] ?? '')) !== strtolower((string)($record['method'] ?? ''))
+                        || abs((float)($freshRecord['amount'] ?? -1) - (float)($record['amount'] ?? -2)) >= 0.005) {
+                        pb_verification_claim_release_owned($claimPath, $claimRequestId);
+                        verify_response(false, 'conflict', 'Transaction details changed while verification was in progress. Retry safely.');
+                    }
+                    $freshRecord['status'] = 'used';
+                    $freshRecord['verification_consumed'] = true;
+                    $freshRecord['verification_consumed_at'] = time();
+                    $freshRecord['verified_at'] = time();
+                    $freshRecord['verification_source'] = $isHostedCheckout ? 'hosted_checkout' : 'api';
+                    if ($isHostedCheckout) $freshRecord['checkout_session_hash'] = (string)($GLOBALS['PB_CHECKOUT_VERIFY_CONTEXT']['token_hash'] ?? '');
+                    $freshRecord['verification_key_hint'] = (string)($key['record']['key_hint'] ?? '');
+                    $freshRecord['verification_claim_id'] = $claimRequestId;
+                    $freshRecord['verify_attempt_count'] = (int)($freshRecord['verify_attempt_count'] ?? 0) + 1;
+                    $freshRecord['last_verify_attempt_at'] = time();
+                    $candidate['etag'] = (string)($fresh['headers']['etag'] ?? '');
+                    if ($candidate['etag'] === '') break;
+                    $writeRecord = $freshRecord;
+                    continue;
+                }
+                $readBack = fb_request('GET', $candidate['path'], null, ['X-Firebase-ETag: true'], [], 2.0);
+                if ($readBack['code'] >= 200 && $readBack['code'] < 300 && is_array($readBack['json'])
+                    && hash_equals((string)($readBack['json']['verification_claim_id'] ?? ''), $claimRequestId)
+                    && pb_verification_claim_consumed($readBack['json'])) {
+                    $writeRecord = $readBack['json'];
+                    $writeSucceeded = true;
+                } elseif ($readBack['code'] >= 200 && $readBack['code'] < 300 && is_array($readBack['json'])
+                    && !pb_verification_claim_consumed($readBack['json'])) {
+                    pb_verification_claim_release_owned($claimPath, $claimRequestId);
+                }
+                break;
             }
-            if ($write['code'] < 200 || $write['code'] >= 300) verify_response(false, 'service_unavailable', 'Payment matched but could not be reserved. Retry the request.');
+            if (!$writeSucceeded) verify_response(false, 'service_unavailable', 'The TxnID was reserved safely, but Firebase did not confirm the payment update. Retry after checking the transaction status.', $record, ['retry_after_seconds'=>2]);
+            $record = $writeRecord;
+            try { pb_verification_claim_finalize($claimPath, $claimRequestId); }
+            catch (Throwable $claimFinalizeError) { error_log('[PB_VERIFY_CLAIM_FINALIZE] ' . get_class($claimFinalizeError)); }
             if (!empty($record['day'])) {
                 try { add_sharded_totals_pair('reports/monthly/' . (string)($record['month'] ?? date('Y-m')), 'reports/daily/' . (string)$record['day'], ['used_count' => 1], 1.5); }
                 catch (Throwable $reportError) { error_log('[PB_VERIFY_METRIC] report increment skipped: ' . get_class($reportError)); }
@@ -1333,7 +1402,7 @@ function handle_api(): void {
                     unset($piece, $chunkResponse);
                 }
             } else {
-                // Backward compatibility for small legacy releases created before chunked storage.
+                
                 $legacyResponse = fb_request('GET', $storagePath . '/apk_base64', null, [], [], 90.0);
                 if ($legacyResponse['code'] < 200 || $legacyResponse['code'] >= 300 || !is_string($legacyResponse['json'])) throw new RuntimeException('Published APK data is unavailable.');
                 $legacyBytes = base64_decode($legacyResponse['json'], true);
@@ -1452,10 +1521,14 @@ function start_admin_session(): void {
     if (!empty($_SESSION['admin'])) {
         $created = (int)($_SESSION['admin_auth_at'] ?? $now);
         $lastSeen = (int)($_SESSION['admin_last_activity'] ?? $now);
-        if (($now - $lastSeen) > 1800 || ($now - $created) > 43200) {
+        $savedFingerprint = (string)($_SESSION['admin_credential_fingerprint'] ?? '');
+        $currentFingerprint = pb_admin_credential_fingerprint();
+        $credentialsConfigured = pb_admin_username() !== '' && pb_admin_password() !== '';
+        $credentialsChanged = !$credentialsConfigured || $savedFingerprint === '' || !hash_equals($currentFingerprint, $savedFingerprint);
+        if ($credentialsChanged || ($now - $lastSeen) > 1800 || ($now - $created) > 43200) {
             $_SESSION = [];
             session_regenerate_id(true);
-            $_SESSION['flash'] = 'Your Admin session expired. Please sign in again.';
+            $_SESSION['flash'] = $credentialsChanged ? 'Admin credentials changed. Sign in again.' : 'Your Admin session expired. Please sign in again.';
         } else {
             $_SESSION['admin_auth_at'] = $created;
             $_SESSION['admin_last_activity'] = $now;
@@ -1533,8 +1606,8 @@ function run_data_cleanup(int $retentionDays = 365, int $perNodeLimit = 100): ar
         }
         if ($patch) { fb_write('PATCH', $node, $patch); $removed[$node] = count($patch); }
     }
-    // Checkout sessions are safe to prune after the configured retention window,
-    // but an open session is retained until its own expiry has passed.
+    
+    
     try {
         $oldSessions = fb_query('checkout_sessions', ['orderBy'=>'"created_at"', 'endAt'=>(string)$cutoff, 'limitToFirst'=>(string)$limits]);
         $sessionPatch = [];
@@ -1603,7 +1676,7 @@ function apk_manifest_strings(string $xml, int $chunkOffset, int $headerSize, in
         $pos = $chunkOffset + $stringsStart + $relative;
         if ($pos < $chunkOffset || $pos >= $chunkOffset + $chunkSize) throw new RuntimeException('APK manifest string offset is invalid.');
         if ($utf8) {
-            apk_length8($xml, $pos); // UTF-16 character count
+            apk_length8($xml, $pos); 
             $byteLength = apk_length8($xml, $pos);
             if ($pos + $byteLength > $chunkOffset + $chunkSize) throw new RuntimeException('APK manifest UTF-8 string is truncated.');
             $value = substr($xml, $pos, $byteLength);
@@ -1706,7 +1779,7 @@ function app_upload_session(string $uploadId): array {
 function admin_app_upload_begin(): void {
     $size = filter_var($_POST['file_size'] ?? null, FILTER_VALIDATE_INT);
     if ($size === false || $size < 1000 || $size > 128 * 1024 * 1024) throw new RuntimeException('APK must be between 1 KB and 128 MB.');
-    $chunkSize = 256 * 1024; // Small multipart parts avoid whole-APK upload_max_filesize limits.
+    $chunkSize = 256 * 1024; 
     $chunkCount = (int)ceil($size / $chunkSize);
     if ($chunkCount < 1 || $chunkCount > 512) throw new RuntimeException('APK upload has too many chunks.');
     $uploadId = bin2hex(random_bytes(16));
@@ -1820,12 +1893,13 @@ function admin_page(): void {
             $loginCsrfOk = hash_equals((string)($_SESSION['csrf'] ?? ''), (string)($_POST['csrf'] ?? ''));
             $usernameOk = pb_admin_username() !== '' && hash_equals(pb_admin_username(), trim((string)($_POST['username'] ?? '')));
             $passwordOk = pb_admin_password() !== '' && hash_equals(pb_admin_password(), (string)($_POST['password'] ?? ''));
-            if ($loginCsrfOk && !empty($loginRate['available']) && !empty($loginRate['allowed']) && $usernameOk && $passwordOk) {
+            $loginAllowed = !empty($loginRate['available']) && !empty($loginRate['allowed']);
+            if ($loginCsrfOk && $loginAllowed && $usernameOk && $passwordOk) {
                 session_regenerate_id(true);
-                $_SESSION = ['admin'=>true, 'admin_auth_at'=>time(), 'admin_last_activity'=>time(), 'csrf'=>bin2hex(random_bytes(32)), 'flash'=>'Welcome back.'];
+                $_SESSION = ['admin'=>true, 'admin_auth_at'=>time(), 'admin_last_activity'=>time(), 'admin_credential_fingerprint'=>pb_admin_credential_fingerprint(), 'csrf'=>bin2hex(random_bytes(32)), 'flash'=>'Signed in.'];
                 pb_admin_log('info', 'admin_login_success', 'Admin login succeeded.');
             } else {
-                $_SESSION['flash'] = empty($loginRate['allowed']) ? 'Too many login attempts. Try again shortly.' : 'Incorrect username/password or expired sign-in form.';
+                $_SESSION['flash'] = empty($loginRate['available']) ? 'Admin sign-in is temporarily unavailable.' : (empty($loginRate['allowed']) ? 'Too many login attempts. Try again shortly.' : 'Incorrect username/password or expired sign-in form.');
                 pb_admin_log('warning', 'admin_login_failed', 'Admin login attempt failed.');
             }
             redirect_admin();
@@ -2003,9 +2077,16 @@ function admin_page(): void {
                 $read = fb_request('GET', $txnPath, null, ['X-Firebase-ETag: true']);
                 if ($read['code'] < 200 || $read['code'] >= 300 || !is_array($read['json'])) throw new RuntimeException('Could not load this transaction for a safe release.');
                 $record = $read['json']; $oldStatus = strtolower((string)($record['status'] ?? 'unused'));
-                if (in_array($oldStatus, ['refunded'], true)) throw new RuntimeException('Refunded transactions cannot be released for reuse.');
-                if (empty($record['verification_consumed']) && !in_array($oldStatus, ['used','success','verified'], true)) throw new RuntimeException('This transaction is not currently marked as consumed.');
-                $etag = (string)($read['headers']['etag'] ?? ''); if ($etag === '') throw new RuntimeException('Firebase did not provide a transaction revision.');
+                if ($oldStatus === 'refunded') throw new RuntimeException('Refunded transactions cannot be released for reuse.');
+                $isConsumed = pb_verification_claim_consumed($record);
+                $globalClaimPath = pb_verification_claim_path((string)($record['txn_id'] ?? ''));
+                $claimRead = fb_request('GET', $globalClaimPath, null, ['X-Firebase-ETag: true']);
+                if ($claimRead['code'] < 200 || $claimRead['code'] >= 300) throw new RuntimeException('Could not inspect the global TxnID lock.');
+                $claimRecord = is_array($claimRead['json']) ? $claimRead['json'] : [];
+                $claimPending = strtolower((string)($claimRecord['status'] ?? '')) === 'admin_release_pending';
+                if (!$isConsumed && !$claimPending) throw new RuntimeException('This transaction is not currently marked as consumed.');
+                $etag = (string)($read['headers']['etag'] ?? '');
+                if ($isConsumed && $etag === '') throw new RuntimeException('Firebase did not provide a transaction revision.');
                 $auditId = date('YmdHis') . '_' . bin2hex(random_bytes(5));
                 $auditPath = 'transaction_admin_audit/' . $key . '/' . $auditId;
                 $auditRow = [
@@ -2014,24 +2095,56 @@ function admin_page(): void {
                     'reason'=>$reason, 'admin_at'=>time(), 'previous_status'=>$oldStatus
                 ];
                 if (!fb_create_only($auditPath, $auditRow)) throw new RuntimeException('Could not create a unique audit record. Reload and try again.');
-                $record['status'] = 'unused'; $record['verification_consumed'] = false; $record['verification_consumed_at'] = null;
-                $record['verification_released_at'] = time(); $record['verification_release_reason'] = $reason;
-                $record['verification_release_count'] = (int)($record['verification_release_count'] ?? 0) + 1; $record['admin_updated_at'] = time();
-                $write = fb_request('PUT', $txnPath, $record, ['If-Match: ' . $etag]);
-                if ($write['code'] === 412) {
-                    try { fb_write('PATCH', $auditPath, ['status'=>'failed','failure'=>'transaction_changed','completed_at'=>time()]); } catch (Throwable $ignored) {}
-                    throw new RuntimeException('Transaction changed during release. Reload and confirm the latest status.');
+                if ($claimRecord) {
+                    if (!$claimPending) {
+                        $claimEtag = (string)($claimRead['headers']['etag'] ?? '');
+                        if ($claimEtag === '') throw new RuntimeException('Firebase did not provide the global TxnID lock revision.');
+                        $claimRecord['status'] = 'admin_release_pending';
+                        $claimRecord['admin_release_requested_at'] = time();
+                        $claimRecord['admin_release_reason'] = $reason;
+                        $claimWrite = fb_request('PUT', $globalClaimPath, $claimRecord, ['If-Match: ' . $claimEtag]);
+                        if ($claimWrite['code'] < 200 || $claimWrite['code'] >= 300) throw new RuntimeException('Could not reserve the global TxnID lock for an audited Admin release.');
+                    }
                 }
-                if ($write['code'] < 200 || $write['code'] >= 300) {
-                    try { fb_write('PATCH', $auditPath, ['status'=>'failed','failure'=>'transaction_update_rejected','completed_at'=>time()]); } catch (Throwable $ignored) {}
-                    throw new RuntimeException('Firebase rejected the transaction release.');
+                if ($isConsumed) {
+                    $record['status'] = 'unused';
+                    $record['verification_consumed'] = false;
+                    $record['verification_consumed_at'] = null;
+                    $record['verification_claim_id'] = null;
+                    $record['verification_released_at'] = time();
+                    $record['verification_release_reason'] = $reason;
+                    $record['verification_release_count'] = (int)($record['verification_release_count'] ?? 0) + 1;
+                    $record['admin_updated_at'] = time();
+                    $write = fb_request('PUT', $txnPath, $record, ['If-Match: ' . $etag]);
+                    if ($write['code'] === 412) {
+                        try { fb_write('PATCH', $auditPath, ['status'=>'failed','failure'=>'transaction_changed','completed_at'=>time()]); } catch (Throwable $ignored) {}
+                        throw new RuntimeException('Transaction changed during release. Reload and confirm the latest status.');
+                    }
+                    if ($write['code'] < 200 || $write['code'] >= 300) {
+                        try { fb_write('PATCH', $auditPath, ['status'=>'failed','failure'=>'transaction_update_rejected','completed_at'=>time()]); } catch (Throwable $ignored) {}
+                        throw new RuntimeException('Firebase rejected the transaction release.');
+                    }
                 }
-                // If final audit update fails, the pre-created pending audit entry still records the action attempt.
+                if ($claimRecord) {
+                    $claimFresh = fb_request('GET', $globalClaimPath, null, ['X-Firebase-ETag: true']);
+                    if ($claimFresh['code'] < 200 || $claimFresh['code'] >= 300 || !is_array($claimFresh['json'])) throw new RuntimeException('TxnID was released but its global lock cleanup is still pending. Retry this audited action.');
+                    $claimFreshRecord = $claimFresh['json'];
+                    if (strtolower((string)($claimFreshRecord['status'] ?? '')) !== 'admin_release_pending') throw new RuntimeException('Global TxnID lock changed during Admin release.');
+                    $claimFreshEtag = (string)($claimFresh['headers']['etag'] ?? '');
+                    if ($claimFreshEtag === '') throw new RuntimeException('Global TxnID lock ETag is missing.');
+                    $claimDelete = fb_request('DELETE', $globalClaimPath, null, ['If-Match: ' . $claimFreshEtag]);
+                    if ($claimDelete['code'] < 200 || $claimDelete['code'] >= 300) {
+                        try { fb_write('PATCH', $auditPath, ['status'=>'pending_claim_cleanup','completed_at'=>time()]); } catch (Throwable $ignored) {}
+                        throw new RuntimeException('Transaction was released, but its global TxnID lock is still pending cleanup. Retry the Admin release action before allowing another verification.');
+                    }
+                }
                 try { fb_write('PATCH', $auditPath, ['status'=>'completed','completed_at'=>time()]); }
                 catch (Throwable $auditFinalizeError) { error_log('[PB_ADMIN_AUDIT] release finalization pending: ' . get_class($auditFinalizeError)); }
-                $monthKey = (string)($record['month'] ?? date('Y-m')); $dayKey = (string)($record['day'] ?? date('Y-m-d'));
-                try { add_sharded_totals('reports/monthly/' . $monthKey, ['used_count' => -1]); } catch (Throwable $ignored) {}
-                try { add_sharded_totals('reports/daily/' . $dayKey, ['used_count' => -1]); } catch (Throwable $ignored) {}
+                if ($isConsumed) {
+                    $monthKey = (string)($record['month'] ?? date('Y-m')); $dayKey = (string)($record['day'] ?? date('Y-m-d'));
+                    try { add_sharded_totals('reports/monthly/' . $monthKey, ['used_count' => -1]); } catch (Throwable $ignored) {}
+                    try { add_sharded_totals('reports/daily/' . $dayKey, ['used_count' => -1]); } catch (Throwable $ignored) {}
+                }
                 pb_admin_log('warning','admin_txn_release','Admin released a previously consumed TxnID for one more verification attempt.', ['txn_id'=>(string)($record['txn_id'] ?? '')]);
                 $_SESSION['flash'] = 'TxnID released. It can be verified again; audit reason was saved. Check with the customer before reusing payment credit.';
             } elseif ($action === 'status_update') {
@@ -2072,9 +2185,9 @@ function admin_page(): void {
 
     $loggedIn = !empty($_SESSION['admin']);
     if (!$loggedIn) {
-        ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Payment Gateway Login</title><style>
-        *{box-sizing:border-box}body{margin:0;background:#070d18;color:#eff6ff;font:15px system-ui;display:grid;place-items:center;min-height:100vh;padding:20px}.login{width:min(420px,100%);background:#101b2d;border:1px solid #263955;border-radius:22px;padding:28px;box-shadow:0 25px 80px #0008}.brand{font-size:12px;letter-spacing:3px;color:#47d7aa;font-weight:800}.login h1{margin:10px 0 6px;font-size:27px}.muted{color:#98a9c0;font-size:13px}input,button{width:100%;padding:13px;border-radius:12px;border:1px solid #30435f;background:#0a1424;color:#eff6ff;font:inherit;margin-top:10px}button{background:#15b98a;color:#04140f;font-weight:800;border:0;cursor:pointer}
-        </style></head><body><form class="login" method="post"><div class="brand">PAYMENT GATEWAY</div><h1>Payment Gateway Admin</h1><div class="muted">Sign in to manage payments, API keys and reports.</div><?php if($flash!==''):?><div role="alert" style="margin-top:12px;padding:10px;border:1px solid #8b5a38;border-radius:10px;color:#ffd5ad;background:#3a241b"><?=h($flash)?></div><?php endif;?><input type="hidden" name="action" value="login"><input type="hidden" name="csrf" value="<?=h((string)($_SESSION['csrf']??''))?>"><input type="text" name="username" placeholder="Admin username" required autocomplete="username"><input type="password" name="password" placeholder="Admin password" required autocomplete="current-password"><button>Sign in</button><p class="muted">Protected server-side session · auto logout after 30 minutes idle</p></form></body></html><?php
+        ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>Admin Sign In</title><style>
+        *{box-sizing:border-box}html,body{min-height:100%;margin:0}body{min-height:100vh;display:grid;place-items:center;padding:22px;background:radial-gradient(ellipse at 18% 12%,#123b4b 0,transparent 38%),radial-gradient(ellipse at 85% 85%,#192d59 0,transparent 42%),#070d18;color:#f1f6ff;font:15px system-ui,-apple-system,Segoe UI,sans-serif;overflow:hidden}.orb{position:fixed;width:300px;height:300px;border-radius:50%;filter:blur(70px);opacity:.18;pointer-events:none;animation:float 8s ease-in-out infinite alternate}.orb.a{background:#15c99a;top:-120px;left:-90px}.orb.b{background:#3677db;right:-130px;bottom:-150px;animation-delay:-3s}.login{position:relative;width:min(410px,100%);padding:30px 27px 26px;border:1px solid #29435a;border-radius:25px;background:linear-gradient(150deg,rgba(19,34,53,.96),rgba(9,18,32,.97));box-shadow:0 30px 100px #0008;backdrop-filter:blur(18px);animation:rise .65s cubic-bezier(.2,.8,.2,1) both}.mark{width:48px;height:48px;display:grid;place-items:center;border-radius:15px;background:linear-gradient(145deg,#1de0ae,#1687b5);color:#04211e;font-weight:900;font-size:18px;box-shadow:0 0 34px #1dd9ae3d}.brand{margin-top:19px;color:#55dcb8;font-size:10px;font-weight:800;letter-spacing:3px}.login h1{margin:8px 0 22px;font-size:27px;letter-spacing:-.7px}.field{display:block;margin-top:14px;color:#a9bad0;font-size:11px;font-weight:700;letter-spacing:1px}.field input{display:block;width:100%;height:49px;margin-top:7px;padding:0 14px;border:1px solid #2b4059;border-radius:13px;outline:none;background:#081423;color:#f5f8ff;font:inherit;transition:border-color .2s,box-shadow .2s}.field input:focus{border-color:#22c99b;box-shadow:0 0 0 3px #22c99b20}.submit{width:100%;height:50px;margin-top:23px;border:0;border-radius:13px;background:linear-gradient(100deg,#22d3a4,#159baf);color:#04221b;font-weight:850;font-size:14px;letter-spacing:.5px;cursor:pointer;box-shadow:0 10px 30px #16b99b30;transition:transform .2s,filter .2s}.submit:hover{filter:brightness(1.08);transform:translateY(-1px)}.message{margin:0 0 16px;padding:11px 12px;border:1px solid #754c43;border-radius:11px;background:#38251f;color:#ffd4c5;font-size:12px}.foot{margin-top:20px;color:#647c96;font-size:10px;letter-spacing:1.8px;text-align:center}.config{margin:0 0 14px;padding:11px;border:1px solid #754c43;border-radius:11px;background:#38251f;color:#ffd4c5;font-size:12px}@keyframes rise{from{opacity:0;transform:translateY(18px) scale(.985)}to{opacity:1;transform:translateY(0) scale(1)}}@keyframes float{from{transform:translate3d(0,0,0) scale(.9)}to{transform:translate3d(35px,26px,0) scale(1.15)}}
+        </style></head><body><div class="orb a"></div><div class="orb b"></div><form class="login" method="post" autocomplete="on"><div class="mark">PG</div><div class="brand">PAYMENT GATEWAY</div><h1>Admin sign in</h1><?php if($flash!==''):?><div class="message" role="alert"><?=h($flash)?></div><?php endif;?><?php if(pb_admin_username()==='' || pb_admin_password()===''):?><div class="config" role="alert">Admin login is not configured. Check ADMIN_USERNAME and ADMIN_PASSWORD in hosting variables, then restart the app.</div><?php endif;?><input type="hidden" name="action" value="login"><input type="hidden" name="csrf" value="<?=h((string)($_SESSION['csrf']??''))?>"><label class="field">USERNAME<input type="text" name="username" placeholder="Admin username" required autocomplete="username"></label><label class="field">PASSWORD<input type="password" name="password" placeholder="Admin password" required autocomplete="current-password"></label><button class="submit" type="submit">SIGN IN</button><div class="foot">SECURE ADMIN ACCESS</div></form></body></html><?php
         return;
     }
 
@@ -2334,7 +2447,9 @@ function admin_page(): void {
     }
     ?><!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#080f1c"><title>Payment Bridge · Gateway</title><style>
     :root{color-scheme:dark;--bg:#070d18;--side:#0b1423;--panel:#101d30;--panel2:#14243a;--line:#263a55;--text:#edf5ff;--muted:#91a4bf;--mint:#2bd5a1;--blue:#5792ff;--amber:#f1bd62;--red:#fa7180;--shadow:0 18px 46px #0005}*{box-sizing:border-box}body{margin:0;background:radial-gradient(circle at 80% -10%,#183153 0,transparent 35%),var(--bg);color:var(--text);font:14px Inter,system-ui,Arial}.shell{display:grid;grid-template-columns:238px minmax(0,1fr);min-height:100vh}.side{background:#091321;border-right:1px solid var(--line);padding:23px 14px;position:sticky;top:0;height:100vh}.brand{display:flex;align-items:center;gap:11px;padding:4px 9px 25px}.logo{width:39px;height:39px;border-radius:13px;background:linear-gradient(135deg,#27d5a0,#168fbd);display:grid;place-items:center;color:#03251b;font-weight:1000;font-size:17px}.brand strong{display:block;font-size:15px;letter-spacing:.5px}.brand small{color:var(--muted);font-size:10px;letter-spacing:1.6px}.nav a{display:flex;gap:11px;align-items:center;padding:12px 13px;color:#a9bad0;text-decoration:none;border-radius:11px;margin:4px 0;font-weight:650}.nav a.active,.nav a:hover{background:#142840;color:#eaf5ff}.nav .ico{width:20px;text-align:center;color:var(--mint)}.sidebottom{position:absolute;bottom:20px;left:14px;right:14px;color:var(--muted);font-size:11px;border-top:1px solid var(--line);padding:15px 8px}.main{min-width:0;padding:24px clamp(14px,3vw,38px) 60px;max-width:1600px;width:100%;margin:auto}.top{display:flex;justify-content:space-between;gap:14px;align-items:center;margin-bottom:22px}.eyebrow{color:var(--mint);font-size:10px;letter-spacing:2px;font-weight:800}.top h1{font-size:26px;margin:4px 0}.sub{color:var(--muted);font-size:12px}.topright{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.badge{display:inline-flex;align-items:center;padding:5px 9px;border-radius:30px;font-size:10px;font-weight:850;letter-spacing:.5px;background:#203047;color:#c6d7ec}.badge.good{background:#103b32;color:#6ce7c1}.badge.bad{background:#48242d;color:#ffadb6}.badge.warn{background:#45351e;color:#ffd78c}.panel{background:linear-gradient(180deg,#122139,#0e1a2c);border:1px solid var(--line);border-radius:17px;box-shadow:var(--shadow);padding:18px;margin-bottom:16px}.panelhead{display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:15px}.panel h2{font-size:15px;margin:0}.panel p{color:var(--muted);font-size:12px;line-height:1.6}.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:13px;margin-bottom:16px}.stat{background:linear-gradient(145deg,#142640,#0e1b2d);border:1px solid var(--line);padding:17px;border-radius:15px;min-width:0}.stat .label{color:var(--muted);font-size:11px}.stat .value{font-weight:850;font-size:clamp(18px,2.1vw,25px);margin:8px 0 4px;overflow-wrap:anywhere}.stat .hint{font-size:10px;color:var(--muted)}.mint{color:var(--mint)}.blue{color:#88b5ff}.amber{color:var(--amber)}.red{color:var(--red)}.row{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.row form{margin:0}.grid2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:15px}.grid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}label{display:block;color:#a9bad0;font-size:11px;margin:9px 0 5px}input,select,button,.btn{font:inherit;border:1px solid #304663;border-radius:10px;padding:10px 11px;background:#0a1627;color:var(--text);width:100%;min-width:0}input[type=checkbox]{width:auto;accent-color:var(--mint);margin-right:7px}button,.btn{background:linear-gradient(135deg,#25c99a,#159b88);color:#03251d;border:0;font-weight:850;cursor:pointer;text-decoration:none;text-align:center;display:inline-block}button.secondary,.btn.secondary{background:#263b57;color:#e6f1ff}button.danger{background:#7c2f3d;color:#fff}button.small{width:auto;padding:7px 10px;font-size:11px}.tablewrap{overflow:auto;border:1px solid var(--line);border-radius:12px}table{width:100%;border-collapse:collapse;min-width:720px;font-size:12px}th,td{text-align:left;padding:11px 12px;border-bottom:1px solid #24364e;white-space:nowrap}.message-cell{white-space:normal;min-width:260px;max-width:460px;overflow-wrap:anywhere;word-break:break-word;line-height:1.5}.message-cell summary{cursor:pointer;white-space:normal;overflow-wrap:anywhere;max-width:430px}.full-message{white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;max-width:460px;padding:9px;margin-top:7px;border:1px solid var(--line);border-radius:8px;background:#081526}.wrap-cell{white-space:normal;overflow-wrap:anywhere;word-break:break-word;max-width:220px}.sub{overflow-wrap:anywhere}th{background:#14243a;color:#9db1ca;font-size:10px;text-transform:uppercase;letter-spacing:.7px}tr:last-child td{border-bottom:0}.muted{color:var(--muted)}.keybox{font:800 14px ui-monospace,monospace;overflow-wrap:anywhere;word-break:break-word;background:#071321;border:1px dashed #318f79;padding:13px;border-radius:10px;margin:10px 0}.notice{overflow-wrap:anywhere;word-break:break-word;border:1px solid #267d68;background:#0d302b;color:#b8ffe9;padding:13px;border-radius:12px;margin-bottom:15px}.warning{border-color:#735629;background:#332817;color:#ffe2a9}.sectionnote{font-size:11px;color:var(--muted);line-height:1.6}.barrow{display:grid;grid-template-columns:78px 1fr 90px;gap:10px;align-items:center;margin:10px 0;font-size:11px;color:var(--muted)}.bar{height:8px;background:#1b2b42;border-radius:10px;overflow:hidden}.bar i{height:100%;display:block;background:linear-gradient(90deg,#21bd9a,#5f9dff);border-radius:10px}.filter{display:grid;grid-template-columns:2fr 1fr 1fr auto;gap:9px;align-items:end;margin-bottom:14px}.inlineform{display:flex;gap:7px;align-items:center;flex-wrap:wrap}.inlineform select{width:auto;min-width:110px}.inlineform button{width:auto}.checkgrid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.checkitem{padding:12px;border:1px solid var(--line);border-radius:11px;background:#0b1728}.checkitem label{margin:0;color:var(--text);font-size:12px}.topmobile{display:none}.empty{padding:27px;text-align:center;color:var(--muted)}@media(max-width:1000px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.shell{grid-template-columns:205px minmax(0,1fr)}}@media(max-width:720px){.shell{display:block}.side{position:relative;width:auto;height:auto;padding:10px;border-right:0;border-bottom:1px solid var(--line)}.brand{padding:5px 8px 12px}.nav{display:flex;overflow:auto;gap:4px;padding-bottom:3px}.nav a{white-space:nowrap;margin:0;padding:10px;font-size:11px}.sidebottom{display:none}.main{padding-top:18px}.top{align-items:flex-start;flex-direction:column}.stats{gap:8px}.stat{padding:13px}.grid2,.grid3{grid-template-columns:1fr}.filter{grid-template-columns:1fr 1fr}.filter .wide{grid-column:1/-1}.checkgrid{grid-template-columns:1fr}}@media(max-width:390px){.stats{grid-template-columns:1fr 1fr}.stat .value{font-size:18px}}
-    </style></head><body><div class="shell"><aside class="side"><div class="brand"><div class="logo">PB</div><div><strong>PAYMENT GATEWAY</strong><small>PERSONAL GATEWAY</small></div></div><nav class="nav"><?php foreach ($tabs as $id=>$label): $icons=['overview'=>'◫','sim'=>'▤','transactions'=>'⌕','unverified'=>'◷','monitor'=>'⌁','duplicates'=>'≋','sms'=>'▣','api'=>'⌘','payments'=>'৳','devices'=>'▦','logs'=>'⚠','data'=>'◈','updates'=>'⇧','settings'=>'⚙']; ?><a class="<?= $tab===$id?'active':'' ?>" href="/admin?tab=<?=h($id)?>&amp;month=<?=h($month)?>&amp;period=<?=h($period)?>&amp;year=<?=h((string)$reportYear)?>"><span class="ico"><?=$icons[$id]?></span><?=h($label)?></a><?php endforeach; ?></nav><div class="sidebottom">Firebase RTDB<br>Single Firebase RTDB</div></aside><main class="main"><header class="top"><div><?php if($tab==='overview'): ?><div class="eyebrow">PAYMENT OPERATIONS / BD</div><?php endif; ?><h1><?=h($tabs[$tab])?></h1><div class="sub"><?php if(in_array($tab,['overview','sim','transactions','monitor'],true)): ?>Selected period: <?=h($periodLabel)?> · Asia/Dhaka<?php endif; ?><?php if($tab==='overview' && $publicBaseUrl!==''): ?> · Service URL: <?=h($publicBaseUrl)?><?php endif; ?></div></div><div class="topright"><?php if($tab==='overview'): ?><a class="btn secondary small" href="/api/health" target="_blank" rel="noopener">API HEALTH</a><?=$badge(config_ready()?'BACKEND READY':'CONFIG REQUIRED',config_ready())?><?php endif; ?><form method="post"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><button class="secondary small">Sign out</button></form></div></header>
+    
+.quicknav{display:none;max-width:520px;margin:0 0 16px}.quicknav select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--text)}.top{position:sticky;top:0;z-index:30;padding:12px 0;background:rgba(7,13,24,.92);backdrop-filter:blur(16px);border-bottom:1px solid rgba(38,58,85,.55)}.topright form{margin:0}.topright{gap:8px}.panel{min-width:0}.panelhead{flex-wrap:wrap}.tablewrap{max-width:100%}.nav a{transition:background .18s ease,color .18s ease,transform .18s ease}.nav a:hover{transform:translateX(2px)}button,.btn{transition:filter .18s ease,transform .18s ease,box-shadow .18s ease}button:hover,.btn:hover{filter:brightness(1.08);box-shadow:0 8px 22px #0003}html.admin-desktop body{overflow-x:auto}html.admin-desktop .shell{min-width:1280px;grid-template-columns:238px minmax(1000px,1fr)}html.admin-desktop .side{position:sticky;top:0;height:100vh}html.admin-desktop .main{max-width:none;width:100%;margin:0}html.admin-desktop .quicknav{display:none}@media(max-width:720px){.nav{display:none}.quicknav{display:block}.side{padding:10px}.top{position:static;align-items:flex-start;flex-direction:column}.topright{width:100%;justify-content:flex-start}.main{padding:14px 12px 42px}.panel{padding:14px}.panelhead{align-items:flex-start}.filter{grid-template-columns:1fr 1fr}.filter .wide{grid-column:1/-1}html.admin-desktop .shell{display:grid;grid-template-columns:238px minmax(1000px,1fr)}html.admin-desktop .nav{display:block}html.admin-desktop .quicknav{display:none}html.admin-desktop .top{position:sticky;flex-direction:row;align-items:center}html.admin-desktop .topright{width:auto}}@media(prefers-reduced-motion:reduce){.nav a,button,.btn{transition:none!important}}
+</style></head><body><div class="shell"><aside class="side"><div class="brand"><div class="logo">PB</div><div><strong>PAYMENT GATEWAY</strong><small>PERSONAL GATEWAY</small></div></div><nav class="nav"><?php foreach ($tabs as $id=>$label): $icons=['overview'=>'◫','sim'=>'▤','transactions'=>'⌕','unverified'=>'◷','monitor'=>'⌁','duplicates'=>'≋','sms'=>'▣','api'=>'⌘','payments'=>'৳','devices'=>'▦','logs'=>'⚠','data'=>'◈','updates'=>'⇧','settings'=>'⚙']; ?><a class="<?= $tab===$id?'active':'' ?>" href="/admin?tab=<?=h($id)?>&amp;month=<?=h($month)?>&amp;period=<?=h($period)?>&amp;year=<?=h((string)$reportYear)?>"><span class="ico"><?=$icons[$id]?></span><?=h($label)?></a><?php endforeach; ?></nav><div class="sidebottom">Firebase RTDB<br>Single Firebase RTDB</div></aside><main class="main"><header class="top"><div><?php if($tab==='overview'): ?><div class="eyebrow">PAYMENT OPERATIONS / BD</div><?php endif; ?><h1><?=h($tabs[$tab])?></h1><div class="sub"><?php if(in_array($tab,['overview','sim','transactions','monitor'],true)): ?>Selected period: <?=h($periodLabel)?> · Asia/Dhaka<?php endif; ?><?php if($tab==='overview' && $publicBaseUrl!==''): ?> · Service URL: <?=h($publicBaseUrl)?><?php endif; ?></div></div><div class="topright"><button type="button" class="secondary small" id="layoutModeToggle" aria-pressed="false">Desktop view</button><?php if($tab==='overview'): ?><a class="btn secondary small" href="/api/health" target="_blank" rel="noopener">API HEALTH</a><?=$badge(config_ready()?'BACKEND READY':'CONFIG REQUIRED',config_ready())?><?php endif; ?><form method="post"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><button class="secondary small">Sign out</button></form></div></header><div class="quicknav"><select aria-label="Admin section" onchange="if(this.value)location.href=this.value"><?php foreach($tabs as $navId=>$navLabel):?><option value="/admin?tab=<?=h($navId)?>" <?=$tab===$navId?'selected':''?>><?=h($navLabel)?></option><?php endforeach;?></select></div>
     <?php if ($tab !== 'overview'): ?><div class="row" style="margin:-8px 0 16px"><a class="btn secondary small" href="/admin?tab=overview&amp;period=<?=h($period)?>&amp;month=<?=h($month)?>&amp;year=<?=h((string)$reportYear)?>">← Overview</a><button type="button" class="secondary small" onclick="if(history.length>1){history.back();}else{location.href='/admin?tab=overview';}">Back</button></div><?php endif; ?>
     <?php if ($flash !== ''): ?><div class="notice"><?=h($flash)?></div><?php endif; ?>
     <?php if ($newAppKey !== ''): ?><div class="notice"><b>New App Upload Key — copy now</b><div class="keybox" id="freshappkey"><?=h($newAppKey)?></div><button class="small" onclick="copyTextValue(document.getElementById('freshappkey').innerText)">Copy key</button><p>One key may be entered on many phones. After this notice closes, use Copy key in the active key list whenever needed.</p></div><?php endif; ?>
@@ -2384,7 +2499,7 @@ function admin_page(): void {
     <?php elseif ($tab === 'logs'): ?>
       <section class="panel"><div class="panelhead"><h2>Recent system and API errors</h2><span class="badge warn"><?=number_format(count($systemLogs))?> events</span></div><p>Logs omit raw SMS bodies, Firebase credentials and full API keys. Events are kept as best-effort Firebase audit records.</p><div class="tablewrap"><table><thead><tr><th>Time</th><th>Level</th><th>Category</th><th>Message</th><th>Route</th><th>HTTP</th><th>Device / Txn hint</th></tr></thead><tbody><?php if(!$systemLogs):?><tr><td colspan="7" class="empty">No error events recorded.</td></tr><?php else:foreach($systemLogs as $log):if(!is_array($log))continue;?><tr><td><?=!empty($log['created_at'])?h(date('d/m/Y H:i:s',(int)$log['created_at'])):'—'?></td><td><?=$badge(strtoupper((string)($log['level']??'INFO')),($log['level']??'')==='info')?></td><td><?=h((string)($log['category']??''))?></td><td class="wrap-cell"><?=h((string)($log['message']??''))?></td><td><?=h((string)($log['route']??''))?></td><td><?=number_format((int)($log['http_status']??0))?></td><td><small><?=h((string)($log['device_hint']??''))?> <?=h((string)($log['txn_hint']??''))?></small></td></tr><?php endforeach;endif;?></tbody></table></div><p class="sectionnote">A log write failure is also written to the container error log. Successful requests are not logged individually to limit Firebase overhead.</p></section>
     <?php elseif ($tab === 'devices'): ?>
-      <section class="panel"><div class="panelhead"><h2>Connected Android installations</h2><span class="badge"><?=count($devices)?> total · <?=$devicesNeedAttention?> need attention</span></div><p>এক নজরে permission, heartbeat ও pending queue health। বর্তমানে মোট <?=$pendingQueueTotal?>টি payment SMS device queue-তে pending আছে। কোনো device key binding বা signer SHA-256 নেই; একই App Upload Key একাধিক device-এ ব্যবহার করা যায়।</p><div class="tablewrap"><table><thead><tr><th>Installation ID</th><th>Label</th><th>Model</th><th>Status</th><th>Last Login</th><th>Last Connect</th><th>Last Heartbeat</th><th>App Version</th><th>Android SDK</th><th>SMS</th><th>Notifications</th><th>Battery</th><th>Background</th><th>Network</th><th>Pending Queue</th><th>Location Sharing</th><th>Last Location</th><th>Last SMS Received</th><th>Last SMS Sync</th><th>Last Sync Error</th><th>Control</th></tr></thead><tbody><?php foreach($devices as $id=>$d):if(!is_array($d))continue;?><tr><td><?=h(substr((string)$id,0,18))?>…</td><td><?=h((string)($d['label']??''))?></td><td><?=h((string)($d['model']??''))?></td><td><?php $heartbeatAge = time() - (int)($d['last_heartbeat_at'] ?? 0); $deviceState = !empty($d['blocked']) ? 'BLOCKED' : ($heartbeatAge <= 180 && !empty($d['network_connected']) ? 'ONLINE' : ($heartbeatAge <= 600 ? 'SYNC ISSUE' : 'OFFLINE')); ?><?=$badge($deviceState,$deviceState==='ONLINE')?></td><td><?=!empty($d['last_login_at'])?h(date('d/m/Y H:i',(int)$d['last_login_at'])):'-'?></td><td><?=!empty($d['last_connect_at'])?h(date('d/m/Y H:i',(int)$d['last_connect_at'])):'-'?></td><td><?=!empty($d['last_heartbeat_at'])?h(date('d/m/Y H:i',(int)$d['last_heartbeat_at'])):'-'?></td><td><?=h((string)($d['app_version']??'-'))?></td><td><?=!empty($d['android_sdk'])?h((string)$d['android_sdk']):'-'?></td><td><?=$badge(array_key_exists('permission_sms',$d)?(!empty($d['permission_sms'])?'GRANTED':'MISSING'):'UNKNOWN',array_key_exists('permission_sms',$d)&&!empty($d['permission_sms']))?></td><td><?=$badge(array_key_exists('permission_notifications',$d)?(!empty($d['permission_notifications'])?'ALLOWED':'BLOCKED'):'UNKNOWN',array_key_exists('permission_notifications',$d)&&!empty($d['permission_notifications']))?></td><td><?=$badge(array_key_exists('permission_battery_exempt',$d)?(!empty($d['permission_battery_exempt'])?'EXEMPT':'OPTIMIZED'):'UNKNOWN',array_key_exists('permission_battery_exempt',$d)&&!empty($d['permission_battery_exempt']))?></td><td><?=$badge(array_key_exists('background_restricted',$d)?(!empty($d['background_restricted'])?'RESTRICTED':'OK'):'UNKNOWN',array_key_exists('background_restricted',$d)&&empty($d['background_restricted']))?></td><td><?=$badge(array_key_exists('network_connected',$d)?(!empty($d['network_connected'])?'ONLINE':'OFFLINE'):'UNKNOWN',array_key_exists('network_connected',$d)&&!empty($d['network_connected']))?></td><td><?=number_format((int)($d['pending_queue_count']??0))?></td><td><?=$badge(!empty($d['location_sharing_enabled'])?'SHARING ON':'OFF',!empty($d['location_sharing_enabled']))?></td><td><?php if(!empty($d['location_sharing_enabled'])&&isset($d['location_latitude'],$d['location_longitude'])):$mapUrl='https://www.google.com/maps?q='.rawurlencode((string)$d['location_latitude'].','.(string)$d['location_longitude']);?><a class="btn secondary small" href="<?=h($mapUrl)?>" target="_blank" rel="noopener">View Map</a><small class="muted">±<?=h((string)round((float)($d['location_accuracy_m']??0)))?>m · <?=!empty($d['location_updated_at'])?h(date('d/m/Y H:i',(int)floor((int)$d['location_updated_at']/1000))):'—'?></small><?php elseif(!empty($d['location_sharing_enabled'])):?>Waiting for location fix<?php else:?>Not shared<?php endif;?></td><td><?=!empty($d['last_sms_received_at'])?h(date('d/m/Y H:i',(int)floor((int)$d['last_sms_received_at']/1000))):'—'?></td><td><?=!empty($d['last_sms_synced_at'])?h(date('d/m/Y H:i',(int)floor((int)$d['last_sms_synced_at']/1000))):'—'?></td><td class="wrap-cell"><?=h((string)($d['last_sync_error']??''))?></td><td><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="device_toggle"><input type="hidden" name="device_id" value="<?=h((string)$id)?>"><input type="hidden" name="blocked" value="<?=empty($d['blocked'])?'1':'0'?>"><button class="<?=empty($d['blocked'])?'danger':'small'?> small"><?=empty($d['blocked'])?'Block':'Unblock'?></button></form></td></tr><?php endforeach;?></tbody></table></div></section>
+      <section class="panel"><div class="panelhead"><h2>Connected Android installations</h2><span class="badge"><?=count($devices)?> total · <?=$devicesNeedAttention?> need attention</span></div><p>এক নজরে permission, heartbeat ও pending queue health। বর্তমানে মোট <?=$pendingQueueTotal?>টি payment SMS device queue-তে pending আছে। কোনো device key binding বা signer SHA-256 নেই; একই App Upload Key একাধিক device-এ ব্যবহার করা যায়।</p><div class="tablewrap"><table><thead><tr><th>Installation ID</th><th>Label</th><th>Model</th><th>Status</th><th>Last Login</th><th>Last Connect</th><th>Last Heartbeat</th><th>App Version</th><th>Android SDK</th><th>SIM Info</th><th>SMS</th><th>Notifications</th><th>Battery</th><th>Background</th><th>Network</th><th>Pending Queue</th><th>Location Sharing</th><th>Last Location</th><th>Last SMS Received</th><th>Last SMS Sync</th><th>Last Sync Error</th><th>Control</th></tr></thead><tbody><?php foreach($devices as $id=>$d):if(!is_array($d))continue;?><tr><td><?=h(substr((string)$id,0,18))?>…</td><td><?=h((string)($d['label']??''))?></td><td><?=h((string)($d['model']??''))?></td><td><?php $heartbeatAge = time() - (int)($d['last_heartbeat_at'] ?? 0); $deviceState = !empty($d['blocked']) ? 'BLOCKED' : ($heartbeatAge <= 180 && !empty($d['network_connected']) ? 'ONLINE' : ($heartbeatAge <= 600 ? 'SYNC ISSUE' : 'OFFLINE')); ?><?=$badge($deviceState,$deviceState==='ONLINE')?></td><td><?=!empty($d['last_login_at'])?h(date('d/m/Y H:i',(int)$d['last_login_at'])):'-'?></td><td><?=!empty($d['last_connect_at'])?h(date('d/m/Y H:i',(int)$d['last_connect_at'])):'-'?></td><td><?=!empty($d['last_heartbeat_at'])?h(date('d/m/Y H:i',(int)$d['last_heartbeat_at'])):'-'?></td><td><?=h((string)($d['app_version']??'-'))?></td><td><?=!empty($d['android_sdk'])?h((string)$d['android_sdk']):'-'?></td><td><?php if(!empty($d['permission_sim_info'])&&is_array($d['sim_info']??null)&&count($d['sim_info'])):?><?=number_format((int)($d['sim_count']??count($d['sim_info'])))?> SIM<?php foreach(array_slice($d['sim_info'],0,4) as $simRow):?><small class="muted"><?=h((string)($simRow['slot']??'?'))?> · <?=h((string)($simRow['carrier']??$simRow['label']??'SIM'))?></small><?php endforeach;?><?php else:?><?=$badge('NOT SHARED',false)?><?php endif;?></td><td><?=$badge(array_key_exists('permission_sms',$d)?(!empty($d['permission_sms'])?'GRANTED':'MISSING'):'UNKNOWN',array_key_exists('permission_sms',$d)&&!empty($d['permission_sms']))?></td><td><?=$badge(array_key_exists('permission_notifications',$d)?(!empty($d['permission_notifications'])?'ALLOWED':'BLOCKED'):'UNKNOWN',array_key_exists('permission_notifications',$d)&&!empty($d['permission_notifications']))?></td><td><?=$badge(array_key_exists('permission_battery_exempt',$d)?(!empty($d['permission_battery_exempt'])?'EXEMPT':'OPTIMIZED'):'UNKNOWN',array_key_exists('permission_battery_exempt',$d)&&!empty($d['permission_battery_exempt']))?></td><td><?=$badge(array_key_exists('background_restricted',$d)?(!empty($d['background_restricted'])?'RESTRICTED':'OK'):'UNKNOWN',array_key_exists('background_restricted',$d)&&empty($d['background_restricted']))?></td><td><?=$badge(array_key_exists('network_connected',$d)?(!empty($d['network_connected'])?'ONLINE':'OFFLINE'):'UNKNOWN',array_key_exists('network_connected',$d)&&!empty($d['network_connected']))?></td><td><?=number_format((int)($d['pending_queue_count']??0))?></td><td><?=$badge(!empty($d['location_sharing_enabled'])?'SHARING ON':'OFF',!empty($d['location_sharing_enabled']))?></td><td><?php if(!empty($d['location_sharing_enabled'])&&isset($d['location_latitude'],$d['location_longitude'])):$mapUrl='https://www.google.com/maps?q='.rawurlencode((string)$d['location_latitude'].','.(string)$d['location_longitude']);?><a class="btn secondary small" href="<?=h($mapUrl)?>" target="_blank" rel="noopener">View Map</a><small class="muted">±<?=h((string)round((float)($d['location_accuracy_m']??0)))?>m · <?=!empty($d['location_updated_at'])?h(date('d/m/Y H:i',(int)floor((int)$d['location_updated_at']/1000))):'—'?></small><?php elseif(!empty($d['location_sharing_enabled'])):?>Waiting for location fix<?php else:?>Not shared<?php endif;?></td><td><?=!empty($d['last_sms_received_at'])?h(date('d/m/Y H:i',(int)floor((int)$d['last_sms_received_at']/1000))):'—'?></td><td><?=!empty($d['last_sms_synced_at'])?h(date('d/m/Y H:i',(int)floor((int)$d['last_sms_synced_at']/1000))):'—'?></td><td class="wrap-cell"><?=h((string)($d['last_sync_error']??''))?></td><td><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="device_toggle"><input type="hidden" name="device_id" value="<?=h((string)$id)?>"><input type="hidden" name="blocked" value="<?=empty($d['blocked'])?'1':'0'?>"><button class="<?=empty($d['blocked'])?'danger':'small'?> small"><?=empty($d['blocked'])?'Block':'Unblock'?></button></form></td></tr><?php endforeach;?></tbody></table></div></section>
     <?php elseif ($tab === 'updates'): ?>
       <section class="panel"><div class="panelhead"><h2>Publish Android App Update</h2><span class="badge good">APK update channel</span></div><p>Signed APK upload করলে app-এর ডান পাশের ⋮ menu-তে লাল update indicator দেখাবে। Package name <code><?=h(pb_android_package_name())?></code> হতে হবে। APK-এর Version Code ও Version Name manifest থেকে স্বয়ংক্রিয় পড়া হবে; যেকোনো valid Version Code upload করা যাবে। ফোনে in-place update করতে Version Code installed app-এর চেয়ে বেশি এবং signing certificate একই হতে হবে। ২২ MB বা তার চেয়ে বড় APK-ও upload করা যাবে।</p><div class="grid2"><div><div class="stat"><div class="label">CURRENT PUBLISHED VERSION</div><div class="value blue"><?=h((string)($publishedRelease['version_name']??'Not published'))?></div><div class="hint">Version Code: <?=number_format((int)($publishedRelease['version_code']??0))?> · <?=!empty($publishedRelease['enabled'])?'Enabled':'No active release'?></div></div><p>APK SHA-256: <code><?=h((string)($publishedRelease['sha256']??'—'))?></code></p><p>File size: <?=!empty($publishedRelease['size_bytes'])?h(number_format((int)$publishedRelease['size_bytes']/1048576,2).' MB'):'—'?></p><p>Last published: <?=!empty($publishedRelease['published_at'])?h(date('d/m/Y H:i',(int)$publishedRelease['published_at'])):'—'?></p><form method="post" onsubmit="return confirm('Remove the currently published APK and disable app updates? Existing installed apps will remain installed.')"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="delete_app_release"><input type="hidden" name="version_code" value="<?=h((string)($publishedRelease['version_code']??0))?>"><button class="danger" <?=empty($publishedRelease['version_code'])?'disabled':''?>>Delete current published APK</button></form></div><div><form id="appUpdateForm" method="get" data-csrf="<?=h($csrf)?>"><noscript><p class="notice warning">JavaScript must be enabled to upload APK files in small parts. No whole-file PHP upload is used.</p></noscript><label>Version Code</label><input value="Read automatically from the APK manifest" readonly><label>Version Name (optional · APK manifest fallback)</label><input name="version_name" maxlength="32" placeholder="e.g. 3.1.2"><label>Minimum supported Version Code (0 = no minimum)</label><input type="number" name="min_supported_version" min="0" value="0"><label>Release notes</label><textarea name="release_notes" rows="3" maxlength="1200" placeholder="Bug fixes and improvements"></textarea><label>APK file (up to 128 MB · chunked upload · package name must be <?=h(pb_android_package_name())?>)</label><input type="file" name="apk" accept=".apk,application/vnd.android.package-archive" required><button type="submit" disabled style="margin-top:12px">Upload, Verify &amp; Publish</button><div id="apkUploadProgress" style="display:none;margin-top:14px;background:#1b2b42;border-radius:12px;overflow:hidden;height:12px"><div id="apkUploadBar" style="height:100%;width:0%;background:linear-gradient(90deg,#21bd9a,#5f9dff)"></div></div><p id="apkUploadStatus" class="sectionnote" aria-live="polite">The APK is sent in 256 KB parts, so the complete APK does not need to fit PHP upload_max_filesize or post_max_size in one request. Each part is read back from the single Firebase database. Final publishing checks package name <?=h(pb_android_package_name())?> and calculates whole-file SHA-256 and size.</p></form></div></div></section>
       <section class="panel"><div class="panelhead"><h2>Uploaded App Versions</h2><span class="badge"><?=count($publishedReleases)?> versions</span></div><div class="tablewrap"><table><thead><tr><th>Version</th><th>Code</th><th>File Size</th><th>SHA-256</th><th>Published</th><th>Status</th><th>Action</th></tr></thead><tbody><?php if(!$publishedReleases):?><tr><td colspan="7" class="empty">No version archive yet. New verified uploads will appear here.</td></tr><?php else:foreach($publishedReleases as $code=>$release):if(!is_array($release))continue;?><tr><td><?=h((string)($release['version_name']??''))?></td><td><?=number_format((int)$code)?></td><td><?=number_format((int)($release['size_bytes']??0)/1048576,2)?> MB</td><td class="wrap-cell"><?=h(substr((string)($release['sha256']??''),0,20))?>…</td><td><?=!empty($release['published_at'])?h(date('d/m/Y H:i',(int)$release['published_at'])):'—'?></td><td><?=$badge(empty($release['enabled'])?'DELETED':((int)($publishedRelease['version_code']??0)===(int)$code?'LATEST':'ARCHIVED'),!empty($release['enabled'])&&(int)($publishedRelease['version_code']??0)===(int)$code)?></td><td><form method="post" onsubmit="return confirm('Permanently delete this APK file?')"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="delete_app_release"><input type="hidden" name="version_code" value="<?=h((string)$code)?>"><button class="danger small">Delete APK</button></form></td></tr><?php endforeach;endif;?></tbody></table></div><p class="sectionnote">Every valid <?=h(pb_android_package_name())?> APK is accepted and the most recently uploaded release becomes the current update target. Android itself only installs an in-place update when the APK Version Code is higher than the installed app and the signing certificate matches.</p></section>
@@ -2472,7 +2587,7 @@ Content-Type: application/json
     <?php elseif ($tab === 'settings'): ?>
       <div class="grid2"><section class="panel"><h2>Verification rules</h2><p>Enabled rules are ANDed together. Txn ID always locates the canonical transaction record, even if its comparison switch is turned off.</p><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="save_verification"><div class="checkgrid"><?php foreach(['verify_number'=>'Sender number','verify_amount'=>'Amount','verify_txn_id'=>'Transaction ID','verify_method'=>'Payment method'] as $field=>$label):?><div class="checkitem"><label><input type="checkbox" name="<?=$field?>" <?=!empty($verification[$field])?'checked':''?>><?=h($label)?></label></div><?php endforeach;?></div><label>Wait for SMS sync (seconds, 0–60)</label><input type="number" name="wait_seconds" min="0" max="60" value="<?=h((string)$verification['wait_seconds'])?>"><label>Firebase polling interval (ms, 150–3000)</label><input type="number" name="poll_interval_ms" min="150" max="3000" step="50" value="<?=h((string)$verification['poll_interval_ms'])?>"><label>Default API Requests / Minute (10–6000 · per-key value overrides this)</label><input type="number" name="default_rate_limit_per_min" min="10" max="6000" value="<?=h((string)($verification['default_rate_limit_per_min']??6000))?>"><button style="margin-top:13px">Save verification settings</button></form></section><section class="panel"><h2>Automatic Data Cleanup</h2><p>Only old raw SMS messages and duplicate-event detail rows are eligible. Canonical payment_transactions, TxnID indexes, API keys and aggregates are never deleted.</p><?php $maintenanceSettings = []; try { $maintenanceSettings = fb_get('settings/maintenance'); } catch (Throwable $ignored) {} ?><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="run_cleanup"><label>Keep data for at least (days · minimum 90)</label><input type="number" min="90" max="3650" name="retention_days" value="<?=h((string)($maintenanceSettings['cleanup_retention_days']??365))?>"><div class="checkitem"><label><input type="checkbox" name="automatic_cleanup" <?=!array_key_exists('automatic_cleanup',$maintenanceSettings)||!empty($maintenanceSettings['automatic_cleanup'])?'checked':''?>>Enable daily automatic cleanup</label></div><button style="margin-top:10px">Save &amp; Run Cleanup</button></form></section><section class="panel"><h2>System information</h2><p>Database: One Firebase Realtime Database</p><p>Backend: Single PHP index.php</p><p>Timezone: Asia/Dhaka</p><p>Application upload keys: shared across multiple devices</p><p>Signer SHA-256: disabled</p><p>Request-by-request success logs are disabled to reduce database load. API errors, failed verifications and Admin TxnID release actions are recorded under Error Logs.</p><p>API limit: প্রতি PBU/PBV/PBM key-তে 10–6000 requests/minute; PBU batch-এর ২৪টি SMS একটি request হিসেবে গণনা হয়. Shared token bucket একই Docker container-এর Apache worker-গুলোর মধ্যে কাজ করে; একাধিক replica চালালে global limit-এর জন্য Redis/Valkey প্রয়োজন। API polling interval can be set to 150–3000 ms. Docker App-এর assigned CPU/RAM এবং 12টি Apache PHP worker concurrent long-wait API request সীমিত করে।</p><p>Payment records are kept by unique Method + Txn ID. Successful verification consumes the TxnID. Admin can release a consumed TxnID only through the reason-required, ETag-checked, audited release action; this can cause double-credit and must be used only after manual review.</p></section></div>
     <?php endif; ?>
-    <footer class="muted" style="padding:16px 3px;font-size:10px">PAYMENT GATEWAY · SINGLE PHP ADMIN + API · FIREBASE RTDB · NO SQL</footer></main></div><script>function copyTextValue(value){var ok=function(){alert('Copied to clipboard');};if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(value).then(ok).catch(function(){fallback();});}else fallback();function fallback(){var t=document.createElement('textarea');t.value=value;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();try{if(document.execCommand('copy'))ok();else alert('Copy unavailable. Select and copy the key manually.');}catch(e){alert('Copy unavailable. Select and copy the key manually.');}document.body.removeChild(t);}}function copyAdminSecret(button){copyTextValue(button.dataset.secret||'');var old=button.textContent;button.textContent='Copy key';setTimeout(function(){button.textContent=old;},1200);}</script><?php if (in_array($tab, ['overview','monitor','devices'], true)): ?><script>setTimeout(function(){if(!document.hidden){window.location.reload();}},10000);</script><?php endif; ?></body></html><?php
+    <footer class="muted" style="padding:16px 3px;font-size:10px">PAYMENT GATEWAY · SINGLE PHP ADMIN + API · FIREBASE RTDB · NO SQL</footer></main></div><script>function copyTextValue(value){var ok=function(){alert('Copied to clipboard');};if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(value).then(ok).catch(function(){fallback();});}else fallback();function fallback(){var t=document.createElement('textarea');t.value=value;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();try{if(document.execCommand('copy'))ok();else alert('Copy unavailable. Select and copy the key manually.');}catch(e){alert('Copy unavailable. Select and copy the key manually.');}document.body.removeChild(t);}}function copyAdminSecret(button){copyTextValue(button.dataset.secret||'');var old=button.textContent;button.textContent='Copy key';setTimeout(function(){button.textContent=old;},1200);}</script><script>(function(){var root=document.documentElement;var button=document.getElementById('layoutModeToggle');var mode='auto';try{mode=localStorage.getItem('paymentGatewayAdminLayout')||'auto';}catch(e){}function apply(){root.classList.toggle('admin-desktop',mode==='desktop');if(button){button.textContent=mode==='desktop'?'Responsive view':'Desktop view';button.setAttribute('aria-pressed',mode==='desktop'?'true':'false');}}apply();if(button)button.addEventListener('click',function(){mode=mode==='desktop'?'auto':'desktop';try{localStorage.setItem('paymentGatewayAdminLayout',mode);}catch(e){}apply();});})();</script><?php if (in_array($tab, ['overview','monitor','devices'], true)): ?><script>setTimeout(function(){if(!document.hidden){window.location.reload();}},10000);</script><?php endif; ?></body></html><?php
 }
 
 define('PB_BOOTSTRAPPED', true);

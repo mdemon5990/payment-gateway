@@ -58,7 +58,7 @@ jobs:
           BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
         run: |
           set -euo pipefail
-          required=(index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php admin_session_rotation_test.php admin_login_form_test.php transaction_claim.php transaction_claim_test.php Dockerfile htaccess.conf .dockerignore)
+          required=(index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php admin_session_rotation_test.php admin_login_form_test.php transaction_claim.php transaction_claim_test.php checkout_phone_number_test.php Firebase_LOCKED_RULES.json Dockerfile htaccess.conf .dockerignore)
           for file in "${required[@]}"; do
             if [[ ! -f "$BACKEND_DIR/$file" ]]; then
               echo "::error file=$BACKEND_DIR/$file::Required backend file is missing."
@@ -75,7 +75,7 @@ jobs:
           BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
         run: |
           set -euo pipefail
-          for file in index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php admin_session_rotation_test.php admin_login_form_test.php transaction_claim.php transaction_claim_test.php; do
+          for file in index.php checkout.php merchant_webhooks.php rate_limit.php rate_limit_test.php payment_sms_parser_test.php admin_security_test.php admin_session_rotation_test.php admin_login_form_test.php transaction_claim.php transaction_claim_test.php checkout_phone_number_test.php; do
             echo "Checking PHP syntax: $BACKEND_DIR/$file"
             php -l "$BACKEND_DIR/$file"
           done
@@ -92,6 +92,7 @@ jobs:
           php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/admin_session_rotation_test.php"
           php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/admin_login_form_test.php"
           php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/transaction_claim_test.php"
+          php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/checkout_phone_number_test.php"
 
       - name: Validate Android manifest components
         shell: bash
@@ -146,7 +147,7 @@ jobs:
           push: true
           tags: |
             ${{ steps.image.outputs.name }}:latest
-            ${{ steps.image.outputs.name }}:v4.5.2
+            ${{ steps.image.outputs.name }}:v4.5.5
             ${{ steps.image.outputs.name }}:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max

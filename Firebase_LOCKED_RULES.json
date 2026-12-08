@@ -1,0 +1,40 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "payment_transactions": {
+      ".indexOn": [
+        "created_at",
+        "received_at_ms"
+      ]
+    },
+    "sms_messages": {
+      ".indexOn": [
+        "created_at",
+        "received_at_ms"
+      ]
+    },
+    "duplicate_events": {
+      ".indexOn": [
+        "created_at"
+      ]
+    },
+    "checkout_sessions": {
+      ".indexOn": [
+        "created_at"
+      ]
+    },
+    "checkout_webhooks": {
+      ".indexOn": [
+        "created_at",
+        "status"
+      ]
+    },
+    "merchant_orders": {},
+    "system_logs": {
+      ".indexOn": [
+        "created_at"
+      ]
+    }
+  }
+}

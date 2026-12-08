@@ -9,7 +9,7 @@ $checks = [
     "id=\"admin-password\"" => 'password field has a unique id',
     "pb_admin_username() !== '' && hash_equals(pb_admin_username(), trim((string)(\$_POST['username'] ?? '')))" => 'username checked against ADMIN_USERNAME',
     "pb_admin_password() !== '' && hash_equals(pb_admin_password(), (string)(\$_POST['password'] ?? ''))" => 'password checked against ADMIN_PASSWORD',
-    "const APP_BACKEND_VERSION = '4.5.2';" => 'backend version marker',
+    "const APP_BACKEND_VERSION = '4.5.5';" => 'backend version marker',
     "'backend_version' => APP_BACKEND_VERSION" => 'health response exposes backend version',
     'prefers-reduced-motion:reduce' => 'reduced-motion accessibility',
 ];

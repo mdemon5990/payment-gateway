@@ -71,8 +71,10 @@ function pb_checkout_settings(): array {
             $settings['methods'][$method]['accounts'][$accountType]['label'] = strtoupper($accountType);
             $settings['methods'][$method]['accounts'][$accountType]['sort_order'] = max(1, min(999, (int)($settings['methods'][$method]['accounts'][$accountType]['sort_order'] ?? $defaults['methods'][$method]['accounts'][$accountType]['sort_order'])));
             $simValue = trim((string)($settings['methods'][$method]['accounts'][$accountType]['collector_sim_number'] ?? ''));
-            if ($simValue !== '' && !preg_match('/^[+0-9() .-]{6,40}$/', $simValue)) $simValue = '';
-            $settings['methods'][$method]['accounts'][$accountType]['collector_sim_number'] = $simValue;
+            $settings['methods'][$method]['accounts'][$accountType]['collector_sim_number'] = $simValue === '' ? '' : pb_checkout_normalize_bd_mfs_number($simValue);
+            $numberValue = trim((string)($settings['methods'][$method]['accounts'][$accountType]['number'] ?? ''));
+            $normalizedNumber = $numberValue === '' ? '' : pb_checkout_normalize_bd_mfs_number($numberValue);
+            if ($normalizedNumber !== '') $settings['methods'][$method]['accounts'][$accountType]['number'] = $normalizedNumber;
         }
         unset($settings['methods'][$method]['accounts']['merchant']);
     }
@@ -274,6 +276,27 @@ function pb_checkout_clean_options(array $settings): array {
     return $options;
 }
 
+
+function pb_checkout_normalize_bd_mfs_number(string $raw): string {
+    $digitsMap = [
+        '০'=>'0','১'=>'1','২'=>'2','৩'=>'3','৪'=>'4','৫'=>'5','৬'=>'6','৭'=>'7','৮'=>'8','৯'=>'9',
+        '٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9'
+    ];
+    $translated = strtr(trim($raw), $digitsMap);
+    if (preg_match('/(?:^|[^0-9])(?:00880|\+?880)[\s().-]*(1[3-9](?:[\s().-]*[0-9]){8})(?![0-9])/', $translated, $match)) {
+        $local = '0' . preg_replace('/[^0-9]/', '', $match[1]);
+        if (preg_match('/^01[3-9][0-9]{8}$/', $local)) return $local;
+    }
+    if (preg_match('/(?:^|[^0-9])(01[3-9](?:[\s().-]*[0-9]){8})(?![0-9])/', $translated, $match)) {
+        $local = preg_replace('/[^0-9]/', '', $match[1]);
+        if (preg_match('/^01[3-9][0-9]{8}$/', $local)) return $local;
+    }
+    $digits = preg_replace('/[^0-9]+/', '', $translated) ?? '';
+    if (strpos($digits, '00880') === 0 && strlen($digits) === 15) $digits = '0' . substr($digits, 5);
+    elseif (strpos($digits, '880') === 0 && strlen($digits) === 13) $digits = '0' . substr($digits, 3);
+    return preg_match('/^01[3-9][0-9]{8}$/', $digits) ? $digits : '';
+}
+
 function pb_checkout_save_from_post(array $post): array {
     $settings = pb_checkout_defaults();
     $settings['enabled'] = isset($post['checkout_enabled']);
@@ -321,21 +344,22 @@ function pb_checkout_save_from_post(array $post): array {
         $displayName = trim((string)($post[$method . '_display_name'] ?? $label));
         $accounts = [];
         foreach (['personal' => 'PERSONAL', 'agent' => 'AGENT'] as $accountType => $accountLabel) {
-            $number = trim((string)($post[$method . '_' . $accountType . '_number'] ?? ''));
+            $numberRaw = trim((string)($post[$method . '_' . $accountType . '_number'] ?? ''));
+            $number = $numberRaw === '' ? '' : pb_checkout_normalize_bd_mfs_number($numberRaw);
             $enabled = isset($post[$method . '_' . $accountType . '_enabled']);
-            if ($enabled && ($number === '' || !preg_match('/^[+0-9() .-]{6,40}$/', $number))) {
-                throw new RuntimeException(ucfirst($method) . ' ' . strtolower($accountLabel) . ' account needs a valid recipient number.');
+            if ($enabled && $number === '') {
+                throw new RuntimeException(ucfirst($method) . ' ' . strtolower($accountLabel) . ' recipient number must be a valid Bangladesh mobile number, e.g. 017XXXXXXXX or +88017XXXXXXXX.');
             }
-            $collectorSim = trim((string)($post[$method . '_' . $accountType . '_collector_sim_number'] ?? ''));
-            if ($collectorSim !== '' && !preg_match('/^[+0-9() .-]{6,40}$/', $collectorSim)) throw new RuntimeException(ucfirst($method) . ' ' . strtolower($accountLabel) . ' collector SIM number is invalid.');
+            $collectorSimRaw = trim((string)($post[$method . '_' . $accountType . '_collector_sim_number'] ?? ''));
+            $collectorSim = $collectorSimRaw === '' ? '' : pb_checkout_normalize_bd_mfs_number($collectorSimRaw);
             $sequenceRaw = trim((string)($post[$method . '_' . $accountType . '_order'] ?? ''));
             $sequence = $sequenceRaw === '' ? $defaultSequence : (int)$sequenceRaw;
             if ($sequence < 1 || $sequence > 999) throw new RuntimeException('Account display sequence must be between 1 and 999.');
             $accounts[$accountType] = [
                 'enabled' => $enabled,
                 'label' => $accountLabel,
-                'number' => u_substr($number, 0, 40),
-                'collector_sim_number' => u_substr(trim((string)($post[$method . '_' . $accountType . '_collector_sim_number'] ?? '')), 0, 40),
+                'number' => $number,
+                'collector_sim_number' => $collectorSim,
                 'instructions' => u_substr(trim((string)($post[$method . '_' . $accountType . '_instructions'] ?? '')), 0, 500),
                 'sort_order' => $sequence
             ];
@@ -900,8 +924,9 @@ function pb_api_checkout_verify(): void {
     }
     $txnId = strtoupper(trim((string)($body['txn_id'] ?? '')));
     if ($txnId === '' || strlen($txnId) > 100 || !preg_match('/^[A-Z0-9_-]{4,100}$/', $txnId)) pb_checkout_json(422, ['status' => false, 'result' => 'invalid_request', 'message' => 'Enter a valid transaction ID.']);
-    $sender = trim((string)($body['sender_number'] ?? ''));
-    if (!preg_match('/^[+0-9() .-]{6,30}$/', $sender) && !empty($record['page_snapshot']['verify_sender_number'])) pb_checkout_json(422, ['status' => false, 'result' => 'invalid_request', 'message' => 'Enter the mobile number used to send this payment.']);
+    $senderRaw = trim((string)($body['sender_number'] ?? ''));
+    $sender = $senderRaw === '' ? '' : pb_checkout_normalize_bd_mfs_number($senderRaw);
+    if ($senderRaw !== '' && $sender === '' && !empty($record['page_snapshot']['verify_sender_number'])) pb_checkout_json(422, ['status' => false, 'result' => 'invalid_request', 'message' => 'Enter a valid Bangladesh mobile number used to send this payment.']);
     $keyHash = (string)($record['verification_key_hash'] ?? '');
     if (!preg_match('/^[a-f0-9]{64}$/', $keyHash)) pb_checkout_json(401, ['status' => false, 'result' => 'unauthorized', 'message' => 'This checkout key is no longer available.']);
     $keyRecord = fb_get('settings/verification_api_keys/' . $keyHash);

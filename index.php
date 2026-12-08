@@ -5,7 +5,7 @@ require_once __DIR__ . '/rate_limit.php';
 require_once __DIR__ . '/transaction_claim.php';
 
 
-const APP_BACKEND_VERSION = '4.5.2';
+const APP_BACKEND_VERSION = '4.5.5';
 const APP_PACKAGE_NAME = 'Payment.geteway.com';
 const API_RATE_LIMIT_HARD_MAX_PER_MINUTE = 6000;
 const API_RATE_LIMIT_DEFAULT_PER_MINUTE = 6000;
@@ -258,7 +258,20 @@ function fb_get(string $path): array {
 }
 function fb_query(string $path, array $query): array {
     $r = fb_request('GET', $path, null, [], $query);
-    if ($r['code'] < 200 || $r['code'] >= 300) throw new RuntimeException('Firebase query failed (HTTP ' . $r['code'] . ').');
+    if ($r['code'] < 200 || $r['code'] >= 300) {
+        $detail = '';
+        if (is_array($r['json'] ?? null)) {
+            $detail = trim((string)($r['json']['error'] ?? $r['json']['message'] ?? ''));
+        }
+        if ($detail === '') $detail = trim(strip_tags((string)($r['body'] ?? '')));
+        $detail = preg_replace('/[\r\n\t]+/', ' ', $detail);
+        if ($detail === '') $detail = 'No error details returned by Firebase.';
+        $detail = substr($detail, 0, 260);
+        $hint = stripos($detail, 'index') !== false
+            ? ' Publish or merge the included Firebase_LOCKED_RULES.json in Firebase Console → Realtime Database → Rules.'
+            : '';
+        throw new RuntimeException('Firebase query failed at ' . $path . ' (HTTP ' . $r['code'] . '): ' . $detail . $hint);
+    }
     return is_array($r['json']) ? $r['json'] : [];
 }
 function fb_write(string $method, string $path, $data, float $timeoutSeconds = 12.0): void {
@@ -767,8 +780,11 @@ function api_ingest_batch(array $body): void {
 }
 
 function normalize_number(string $value): string {
-    $digits = preg_replace('/\D+/', '', $value) ?? '';
-    if (strpos($digits, '880') === 0 && strlen($digits) >= 13) $digits = '0' . substr($digits, 3);
+    $digitsMap = ['০'=>'0','১'=>'1','২'=>'2','৩'=>'3','৪'=>'4','৫'=>'5','৬'=>'6','৭'=>'7','৮'=>'8','৯'=>'9','٠'=>'0','١'=>'1','٢'=>'2','٣'=>'3','٤'=>'4','٥'=>'5','٦'=>'6','٧'=>'7','٨'=>'8','٩'=>'9'];
+    $translated = strtr($value, $digitsMap);
+    $digits = preg_replace('/[^0-9]+/', '', $translated) ?? '';
+    if (strpos($digits, '00880') === 0 && strlen($digits) >= 15) $digits = '0' . substr($digits, 5);
+    elseif (strpos($digits, '880') === 0 && strlen($digits) >= 13) $digits = '0' . substr($digits, 3);
     return $digits;
 }
 function update_verify_inflight(string $action, string $token = '', string $keyHash = ''): array {
@@ -1441,7 +1457,6 @@ function handle_api(): void {
         if (!config_ready()) json_out(200, ['ok' => true, 'configured' => false, 'firebase' => false, 'service' => 'Payment Gateway', 'backend_version' => APP_BACKEND_VERSION, 'external_url' => $publicUrl, 'message' => 'Backend environment is incomplete. Check Firebase, PB_KEY_PEPPER, ADMIN_USERNAME and ADMIN_PASSWORD variables.', 'time' => time()]);
         try {
             fb_get('settings/verification');
-            try { pb_checkout_dispatch_pending_webhooks(5); } catch (Throwable $ignored) {}
             json_out(200, ['ok' => true, 'configured' => true, 'firebase' => true, 'service' => 'Payment Gateway', 'backend_version' => APP_BACKEND_VERSION, 'external_url' => $publicUrl, 'message' => 'Backend and primary Firebase are reachable.', 'time' => time()]);
         } catch (Throwable $healthError) {
             pb_admin_log('error', 'health_firebase_error', get_class($healthError) . ': ' . $healthError->getMessage());
@@ -2222,7 +2237,7 @@ function admin_page(): void {
         $periodStart = $monthStart; $periodEnd = $monthEnd; $periodLabel = $month;
     }
     $tab = (string)($_GET['tab'] ?? 'overview');
-    $allowedTabs = ['overview','transactions','unverified','duplicates','sms','api','monitor','sim','devices','logs','data','updates','payments','settings'];
+    $allowedTabs = ['overview','transactions','unverified','duplicates','sms','api','endpoints','monitor','sim','devices','logs','data','updates','payments','settings'];
     if (!in_array($tab, $allowedTabs, true)) $tab = 'overview';
     $appKeys = $verifyKeys = $devices = $transactions = $smsRows = $duplicateRows = $apiMetrics = $reportTotals = $firebaseDataView = $simRegistry = $systemLogs = [];
     $publishedRelease = []; $publishedReleases = []; $hostedCheckout = pb_checkout_defaults(); $checkoutSessions = []; 
@@ -2261,7 +2276,7 @@ function admin_page(): void {
             uasort($transactions, function ($a, $b) { return (int)($b['created_at'] ?? 0) <=> (int)($a['created_at'] ?? 0); });
             uasort($smsRows, function ($a, $b) { return (int)($b['created_at'] ?? 0) <=> (int)($a['created_at'] ?? 0); });
             uasort($duplicateRows, function ($a, $b) { return (int)($b['stored_at'] ?? $b['created_at'] ?? 0) <=> (int)($a['stored_at'] ?? $a['created_at'] ?? 0); });
-        } catch (Throwable $e) { $loadError = $e->getMessage(); }
+        } catch (Throwable $e) { $loadError = $e->getMessage(); pb_admin_log('error', 'admin_data_query', $e->getMessage()); }
     } else $loadError = 'Set Firebase URL, Service Account JSON, PB_KEY_PEPPER, ADMIN_USERNAME and ADMIN_PASSWORD in hosting environment.';
 
     if (isset($_GET['export']) && $_GET['export'] === 'transactions') {
@@ -2434,7 +2449,7 @@ function admin_page(): void {
     $apiSuccessRate = $apiRequests > 0 ? round(100*$apiSuccess/$apiRequests,1) : 0.0;
     $apiFailureRate = $apiRequests > 0 ? round(100*max(0, $apiCompletedRequests - $apiSuccess)/$apiRequests,1) : 0.0;
     $csrf = (string)$_SESSION['csrf'];
-    $tabs = ['overview'=>'Overview','sim'=>'SIM Analytics','transactions'=>'Advanced Search','unverified'=>'Not API-checked','monitor'=>'Live API Monitor','sms'=>'Payment SMS','api'=>'API & Keys','payments'=>'Hosted Checkout','devices'=>'Device Monitor','logs'=>'Error Logs','duplicates'=>'Duplicates','data'=>'Firebase Data','updates'=>'App Updates','settings'=>'Settings'];
+    $tabs = ['overview'=>'Overview','sim'=>'SIM Analytics','transactions'=>'Advanced Search','unverified'=>'Not API-checked','monitor'=>'Live API Monitor','sms'=>'Payment SMS','api'=>'API & Keys','endpoints'=>'API Endpoints','payments'=>'Hosted Checkout','devices'=>'Device Monitor','logs'=>'Error Logs','duplicates'=>'Duplicates','data'=>'Firebase Data','updates'=>'App Updates','settings'=>'Settings'];
     $publicBaseUrl = pb_checkout_public_base_url();
     $badge = function ($value, $good = true) { return '<span class="badge ' . ($good ? 'good' : 'bad') . '">' . h((string)$value) . '</span>'; };
     $devicesNeedAttention = 0; $pendingQueueTotal = 0;
@@ -2485,6 +2500,39 @@ function admin_page(): void {
       </section>
       <div class="grid2"><section class="panel"><div class="panelhead"><h2>App upload keys</h2><span class="badge good">Multi-device</span></div><p>একই PBU key ৬০+ ফোনে ব্যবহার করা যাবে। এই key-এর rate limit সব ফোনের মোট request-এ ভাগ হবে। Encrypted key এখানে প্রতিবার Admin login-এর পর আবার Copy করা যাবে; PB_KEY_PEPPER অপরিবর্তিত রাখুন।</p><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="create_app_key"><label>Key label</label><input name="label" placeholder="Main Android / 60+ phones"><label>Requests / minute (10–6000)</label><input type="number" name="rate_limit_per_min" min="10" max="6000" value="6000"><button>Create app key</button></form><div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>Key Hint</th><th>Label</th><th>Status</th><th>Copy key</th><th>Rate / min</th><th>Action</th></tr></thead><tbody><?php foreach($appKeys as $hash=>$k):if(!is_array($k))continue;$copySecret=decrypt_admin_key($k);?><tr><td><?=h((string)($k['key_hint']??''))?></td><td><?=h((string)($k['label']??''))?></td><td><?=$badge(!empty($k['active'])?'ACTIVE':'REVOKED',!empty($k['active']))?></td><td><?php if($copySecret!==''):?><button type="button" class="secondary small" data-secret="<?=h($copySecret)?>" onclick="copyAdminSecret(this)">Copy key</button><?php else:?><span class="muted">Legacy key</span><?php endif;?></td><td><?php if(!empty($k['active'])):?><details><summary><?=number_format((int)($k['rate_limit_per_min']??pb_app_rate_limit_default()))?> / min · Edit</summary><form method="post" style="min-width:180px;margin-top:8px"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="update_app_key_limit"><input type="hidden" name="hash" value="<?=h((string)$hash)?>"><label>Requests per minute</label><input type="number" name="rate_limit_per_min" min="10" max="6000" value="<?=h((string)($k['rate_limit_per_min']??pb_app_rate_limit_default()))?>"><button class="small">Save limit</button></form></details><?php else:?>—<?php endif;?></td><td><?php if(!empty($k['active'])):?><form method="post" style="display:inline-block"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="revoke_app_key"><input type="hidden" name="hash" value="<?=h((string)$hash)?>"><button class="danger small">Revoke</button></form><?php endif;?><form method="post" style="display:inline-block" onsubmit="return confirm('Permanently delete this App Upload Key? Devices using it will lose access.')"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="delete_app_key"><input type="hidden" name="hash" value="<?=h((string)$hash)?>"><button class="danger small">Delete</button></form></td></tr><?php endforeach;?></tbody></table></div></section><section class="panel"><div class="panelhead"><h2>Verification API keys</h2><span class="badge good">Multi-client</span></div><p>Merchant website বা অন্য server-side Backend থেকে payment verify করার জন্য। Encrypted API key Admin-এ যেকোনো সময় আবার Copy করা যাবে; PB_KEY_PEPPER অপরিবর্তিত রাখুন। API Key একইসঙ্গে একাধিক integration ব্যবহার করতে পারে। তৈরি করার সময় বা পরে Rules & limits থেকে Number, Amount, Txn ID, Method ON/OFF, Wait, Polling এবং Rate Limit প্রতিটি Key-এর জন্য আলাদা করে বদলানো যাবে।</p><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="create_verify_key"><input type="hidden" name="verify_rules_present" value="1"><label>Key label</label><input name="label" placeholder="Website / Merchant Backend"><label>Verification rules for this key</label><div class="checkgrid"><?php foreach(['verify_number'=>'Sender number','verify_amount'=>'Amount','verify_txn_id'=>'Transaction ID','verify_method'=>'Payment method'] as $field=>$label):?><div class="checkitem"><label><input type="checkbox" name="<?=$field?>" <?=!empty($verification[$field])?'checked':''?>><?=h($label)?></label></div><?php endforeach;?></div><div class="grid3"><div><label>Wait for SMS (seconds · 0–60)</label><input type="number" name="wait_seconds" min="0" max="60" value="10"></div><div><label>Polling interval (ms · 150–3000)</label><input type="number" name="poll_interval_ms" min="150" max="3000" step="50" value="250"></div><div><label>Requests / minute (10–6000)</label><input type="number" name="rate_limit_per_min" min="10" max="6000" value="<?=h((string)($verification['default_rate_limit_per_min']??6000))?>"></div></div><button class="secondary">Create verification key</button></form><div class="tablewrap" style="margin-top:12px"><table><thead><tr><th>Key Hint</th><th>Label</th><th>Status</th><th>Copy key</th><th>Wait · Poll · Rate/min</th><th>Action</th></tr></thead><tbody><?php foreach($verifyKeys as $hash=>$k):if(!is_array($k))continue;$copySecret=decrypt_admin_key($k);?><tr><td><?=h((string)($k['key_hint']??''))?></td><td><?=h((string)($k['label']??''))?></td><td><?=$badge(!empty($k['active'])?'ACTIVE':'REVOKED',!empty($k['active']))?></td><td><?php if($copySecret!==''):?><button type="button" class="secondary small" data-secret="<?=h($copySecret)?>" onclick="copyAdminSecret(this)">Copy key</button><?php else:?><span class="muted">Legacy key</span><?php endif;?></td><td><?php if(!empty($k['active'])):?><details><summary>Rules &amp; limits</summary><form method="post" style="min-width:260px;margin-top:9px"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="update_verify_key_timing"><input type="hidden" name="verify_rules_present" value="1"><input type="hidden" name="hash" value="<?=h((string)$hash)?>"><div class="checkgrid"><?php foreach(['verify_number'=>'Number','verify_amount'=>'Amount','verify_txn_id'=>'Txn ID','verify_method'=>'Method'] as $field=>$label):?><div class="checkitem"><label><input type="checkbox" name="<?=$field?>" <?=!empty($k[$field] ?? $verification[$field] ?? false)?'checked':''?>><?=h($label)?></label></div><?php endforeach;?></div><label>Wait · seconds</label><input type="number" name="wait_seconds" min="0" max="60" value="<?=h((string)($k['wait_seconds']??10))?>"><label>Polling · ms</label><input type="number" name="poll_interval_ms" min="150" max="3000" step="50" value="<?=h((string)($k['poll_interval_ms']??250))?>"><label>Requests / minute</label><input type="number" name="rate_limit_per_min" min="10" max="6000" value="<?=h((string)($k['rate_limit_per_min']??$verification['default_rate_limit_per_min']??6000))?>"><button class="small" style="margin-top:8px">Save key settings</button></form></details><?php else:?>—<?php endif;?></td><td><?php if(!empty($k['active'])):?><form method="post" style="display:inline-block"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="revoke_verify_key"><input type="hidden" name="hash" value="<?=h((string)$hash)?>"><button class="danger small">Revoke</button></form><?php endif;?><form method="post" style="display:inline-block" onsubmit="return confirm('Permanently delete this Verification API Key? Integrations using it will stop working.')"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="delete_verify_key"><input type="hidden" name="hash" value="<?=h((string)$hash)?>"><button class="danger small">Delete</button></form></td></tr><?php endforeach;?></tbody></table></div></section></div>
       <section class="panel"><h2>Verification API example</h2><p>GET request supports `amount` and legacy `ammount`; POST + X-API-Key header is safer. Key query string public browser code-এ রাখবে না।</p><div class="keybox">GET /api/verify?apikey=PBV_KEY&amp;amount=505&amp;txnid=DKD7G02UOP&amp;method=bkash</div><div class="sectionnote">Transaction ID-only lookup: `GET /api/verify?apikey=PBV_KEY&amp;txnid=DKD7G02UOP` (only Transaction ID rule ON থাকলে amount/method/number input লাগবে না; matching complete transaction record response-এ আসবে)। `status` Boolean, `result` result label. প্রতি PBV key-এর নিজস্ব rolling requests/minute limit-ও এখানে set করা যায়.</div><div class="keybox">POST /api/verify<br>Content-Type: application/json<br>X-API-Key: PBV_KEY<br><br>{&quot;amount&quot;:505,&quot;txnid&quot;:&quot;DKD7G02UOP&quot;,&quot;method&quot;:&quot;bkash&quot;}<br><br>TxnID-only POST body: {&quot;txnid&quot;:&quot;DKD7G02UOP&quot;} (Transaction ID rule ছাড়া অন্য verification rule OFF থাকতে হবে)</div><p>Selected period-এর মোট Verify Request: <b><?=number_format($apiRequests)?></b> · Success: <b><?=number_format($apiSuccess)?></b> · Pending now: <b><?=number_format($apiPending)?></b> · Not Found: <b><?=number_format($apiNotFound)?></b> · Other Failure: <b><?=number_format($apiFailure)?></b> · Success rate: <b><?=h((string)$apiSuccessRate)?>%</b> · Failure rate: <b><?=h((string)$apiFailureRate)?>%</b></p></section>
+    <?php elseif ($tab === 'endpoints'): ?>
+      <section class="panel"><div class="panelhead"><h2>API Endpoint Catalog</h2><span class="badge good">AUTH &amp; METHODS</span></div><div class="row" style="justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap"><div><label>Base URL</label><div class="keybox" id="apiBaseUrl"><?=h($publicBaseUrl)?></div></div><button type="button" class="secondary" onclick="copyTextValue(document.getElementById('apiBaseUrl').textContent)">Copy Base URL</button></div><p class="sectionnote">এই catalog-এ live backend-এর route, HTTP method, authentication এবং request fields দেখানো হয়েছে। API key কখনো public frontend JavaScript-এ রাখবেন না; server-to-server request-এ header ব্যবহার করুন।</p></section>
+      <section class="panel"><div class="panelhead"><h2>Health &amp; Android App</h2></div><div class="tablewrap"><table><thead><tr><th>Method</th><th>Endpoint</th><th>Authentication</th><th>Purpose / Request</th></tr></thead><tbody>
+      <tr><td>GET</td><td><code>/healthz</code></td><td>Public</td><td>Container liveness and backend version.</td></tr>
+      <tr><td>GET</td><td><code>/api/health</code></td><td>Public</td><td>Backend configuration and Firebase connectivity.</td></tr>
+      <tr><td>POST</td><td><code>/api/app/validate</code></td><td>PBU · <code>X-App-Key</code></td><td>App login/activation. JSON: <code>package_name</code>, <code>device_id</code>, device/app and permission metadata.</td></tr>
+      <tr><td>POST</td><td><code>/api/heartbeat</code></td><td>PBU · <code>X-App-Key</code></td><td>Refresh device activity, status, queue count, SIM and optional location metadata.</td></tr>
+      <tr><td>POST</td><td><code>/api/disconnect</code></td><td>PBU · <code>X-App-Key</code></td><td>Mark this installation disconnected. JSON includes <code>package_name</code> and <code>device_id</code>.</td></tr>
+      <tr><td>POST</td><td><code>/api/ingest</code></td><td>PBU · <code>X-App-Key</code></td><td>Single SMS upload. JSON includes <code>package_name</code>, <code>device_id</code>, and <code>item</code>.</td></tr>
+      <tr><td>POST</td><td><code>/api/ingest/batch</code></td><td>PBU · <code>X-App-Key</code></td><td>Batch SMS upload. JSON includes <code>package_name</code>, <code>device_id</code>, and <code>items</code> array (1–24). Each item: <code>sms_key</code>, <code>message</code>, <code>sms_sender</code>, <code>received_at_ms</code>, optional SIM fields.</td></tr>
+      <tr><td>GET</td><td><code>/api/app/latest</code></td><td>PBU · <code>X-App-Key</code>, <code>X-App-Package</code></td><td>Check published app version and update metadata.</td></tr>
+      <tr><td>GET</td><td><code>/api/app/apk</code></td><td>PBU · <code>X-App-Key</code>, <code>X-App-Package</code></td><td>Download the authenticated, published APK.</td></tr>
+      </tbody></table></div></section>
+      <section class="panel"><div class="panelhead"><h2>Payment Verification</h2><span class="badge">PBV KEY</span></div><div class="tablewrap"><table><thead><tr><th>Method</th><th>Endpoint</th><th>Authentication</th><th>Parameters</th></tr></thead><tbody>
+      <tr><td>GET</td><td><code>/api/verify</code></td><td>PBV · <code>apikey</code> query or header</td><td><code>txnid</code> (or <code>txn_id</code>), <code>amount</code>, <code>method</code>; optional <code>number</code>.</td></tr>
+      <tr><td>POST</td><td><code>/api/verify</code></td><td>PBV · <code>X-API-Key</code></td><td>JSON: <code>{"txnid":"ABC12345","amount":500,"method":"nagad"}</code>. POST/header is recommended.</td></tr>
+      </tbody></table></div><div class="keybox">GET <?=h($publicBaseUrl)?>/api/verify?txnid=ABC12345&amp;amount=500&amp;method=nagad&amp;apikey=PBV_KEY</div><div class="keybox">POST <?=h($publicBaseUrl)?>/api/verify
+X-API-Key: PBV_KEY
+Content-Type: application/json
+
+{"txnid":"ABC12345","amount":500,"method":"nagad"}</div></section>
+      <section class="panel"><div class="panelhead"><h2>Hosted Checkout</h2><span class="badge">PBM / SESSION</span></div><div class="tablewrap"><table><thead><tr><th>Method</th><th>Endpoint</th><th>Authentication</th><th>Purpose / Request</th></tr></thead><tbody>
+      <tr><td>POST</td><td><code>/api/checkout/create</code></td><td>PBM · <code>X-API-Key</code></td><td>JSON: <code>order_id</code>, <code>amount</code>, <code>currency=BDT</code>, <code>customer_name</code>, <code>user_id</code>, optional <code>return_url</code>, <code>webhook_url</code>, <code>metadata</code>. Returns <code>payment_url</code> and <code>session_id</code>.</td></tr>
+      <tr><td>GET</td><td><code>/api/checkout/status</code></td><td>PBM · <code>X-API-Key</code> + <code>X-Checkout-Session</code></td><td>Returns order status, amount, method and verified TxnID.</td></tr>
+      <tr><td>POST</td><td><code>/api/checkout/cancel</code></td><td>Session token</td><td>JSON: <code>session_id</code>. Cancels an open checkout session.</td></tr>
+      <tr><td>POST</td><td><code>/api/checkout/verify</code></td><td>Session token</td><td>Customer checkout confirmation. JSON: <code>session_id</code>, <code>account_id</code>, <code>txn_id</code>, optional <code>sender_number</code> or <code>qr_provider</code>.</td></tr>
+      <tr><td>GET</td><td><code>/pay/{session_id}</code></td><td>Session token in URL</td><td>Customer-facing hosted payment page.</td></tr>
+      <tr><td>POST</td><td><code>/api/webhooks/dispatch</code></td><td><code>PB_WEBHOOK_DISPATCH_SECRET</code> · <code>X-PB-Dispatch-Key</code></td><td>Optional protected retry dispatcher for pending merchant webhook deliveries.</td></tr>
+      </tbody></table></div><div class="keybox">POST <?=h($publicBaseUrl)?>/api/checkout/create
+X-API-Key: PBM_MERCHANT_KEY
+Content-Type: application/json
+
+{"order_id":"ORDER-1001","amount":500,"currency":"BDT","customer_name":"Customer","user_id":"USER-1001","return_url":"https://merchant.example/return","webhook_url":"https://merchant.example/webhook","metadata":{"plan":"basic"}}</div><p class="sectionnote">Create, status and webhook operations are server-to-server. Do not expose PBM/PBV keys in mobile app or customer browser code. Checkout cancel/verify use the high-entropy session token and can only affect that session.</p></section>
     <?php elseif ($tab === 'monitor'): ?>
       <div class="stats">
         <div class="stat"><div class="label">VERIFY REQUESTS</div><div class="value blue"><?=number_format($apiRequests)?></div><div class="hint">Selected period including active requests</div></div>
@@ -2533,7 +2581,7 @@ function admin_page(): void {
                 <div class="checkitem" style="margin-top:12px"><label><input type="checkbox" name="<?=$method?>_<?=$accountType?>_enabled" <?=!empty($accountCfg['enabled'])?'checked':''?>>Enable <?=h($accountLabel)?> account</label></div>
                 <label><?=h($accountLabel)?> recipient number</label><input name="<?=$method?>_<?=$accountType?>_number" maxlength="40" value="<?=h((string)($accountCfg['number']??''))?>" placeholder="01XXXXXXXXX">
                 <label>Display serial (smaller number appears first)</label><input type="number" min="1" max="999" name="<?=$method?>_<?=$accountType?>_order" value="<?=h((string)($accountCfg['sort_order']??1))?>">
-                <label>Collector SIM number (optional, stricter verification)</label><input name="<?=$method?>_<?=$accountType?>_collector_sim_number" maxlength="40" value="<?=h((string)($accountCfg['collector_sim_number']??''))?>" placeholder="SIM that receives this wallet's payment SMS">
+                <label>Collector SIM phone number (optional)</label><input name="<?=$method?>_<?=$accountType?>_collector_sim_number" maxlength="40" value="<?=h((string)($accountCfg['collector_sim_number']??''))?>" placeholder="017XXXXXXXX or +88017XXXXXXXX; leave blank if unused">
                 <label><?=h($accountLabel)?> instructions (optional)</label><textarea name="<?=$method?>_<?=$accountType?>_instructions" rows="2" maxlength="500" placeholder="Open app → Send Money / Agent payment"><?=h((string)($accountCfg['instructions']??''))?></textarea>
               <?php endforeach; ?>
             </div>

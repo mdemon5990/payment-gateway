@@ -1,4 +1,4 @@
-# Altare Deployment — Payment Gateway Backend 4.5.1
+# Altare Deployment — Payment Gateway Backend 4.5.5
 
 ## Existing service
 - GitHub: `mdemon5990/payment-gateway`
@@ -58,3 +58,7 @@ https://payment-gateway.go.altare.global/api/health
 ```
 
 Expected live configuration: `/api/health` returns `configured:true`, `firebase:true`, and the configured public URL.
+
+## Firebase Realtime Database query indexes
+
+Admin-এ Firebase HTTP 400 query error এলে response-এর path ও Firebase error detail দেখুন। `Index not defined` / `orderBy` error হলে এই repository-র `Firebase_LOCKED_RULES.json`-এর `.indexOn` entries আপনার Firebase Console → Realtime Database → Rules-এ merge করে Publish করুন। সম্পূর্ণ existing rules অন্ধভাবে replace করবেন না; নিজের `.read` / `.write` policy অক্ষত রেখে প্রয়োজনীয় index যোগ করুন। প্রয়োজনীয় indexes: `payment_transactions.created_at`, `payment_transactions.received_at_ms`, `sms_messages.created_at`, `sms_messages.received_at_ms`, `duplicate_events.created_at`, `checkout_sessions.created_at`, `checkout_webhooks.created_at`, `checkout_webhooks.status`, `system_logs.created_at`।

@@ -1,4 +1,5 @@
 FROM php:8.3-apache
+LABEL org.opencontainers.image.title="Payment Gateway" org.opencontainers.image.version="4.5.2"
 RUN apt-get update && apt-get install -y --no-install-recommends curl libcurl4-openssl-dev libonig-dev libzip-dev \
     && docker-php-ext-install curl mbstring zip \
     && a2enmod headers rewrite \

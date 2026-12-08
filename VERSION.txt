@@ -1,1 +1,1 @@
-Payment Bridge Gateway Backend 4.5.1
+Payment Gateway Backend 4.5.2

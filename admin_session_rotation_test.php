@@ -10,7 +10,7 @@ $checks = [
     'ADMIN_USERNAME' => 'new Admin username variable',
     'ADMIN_PASSWORD' => 'new Admin password variable',
     'Admin credentials changed. Sign in again.' => 'credential change forces sign in',
-    'animation:rise' => 'animated Admin login page',
+    'animation:enter' => 'animated Admin login page',
 ];
 $errors = [];
 foreach ($checks as $needle => $label) if (strpos($source, $needle) === false) $errors[] = $label;

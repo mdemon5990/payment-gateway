@@ -5,7 +5,7 @@ require_once __DIR__ . '/rate_limit.php';
 require_once __DIR__ . '/transaction_claim.php';
 
 
-const APP_BACKEND_VERSION = '4.8.1';
+const APP_BACKEND_VERSION = '4.8.2';
 const APP_PACKAGE_NAME = 'Payment.geteway.com';
 const API_RATE_LIMIT_HARD_MAX_PER_MINUTE = 6000;
 const API_RATE_LIMIT_DEFAULT_PER_MINUTE = 6000;
@@ -1944,27 +1944,32 @@ function admin_checkout_page_form(string $csrf, string $action, array $profile =
       </div>
       <div class="grid3">
       <?php foreach (['bkash'=>'bKash','nagad'=>'Nagad','rocket'=>'Rocket'] as $method=>$methodLabel): $methodRow=$settings['methods'][$method]; ?>
-        <div class="panel" style="margin:0;padding:13px;background:#0b1728">
-          <h3><?=h($methodLabel)?></h3>
+        <details class="checkout-provider" style="margin:0;padding:13px;border:1px solid #263a55;border-radius:14px;background:#0b1728;min-width:0">
+          <summary style="cursor:pointer;display:flex;align-items:center;justify-content:space-between;gap:10px;list-style-position:inside"><strong><?=h($methodLabel)?></strong><span class="badge <?=!empty($methodRow['enabled'])?'good':''?>"><?=!empty($methodRow['enabled'])?'CONFIGURED':'SETUP'?></span></summary>
+          <div style="padding-top:12px">
           <div class="checkitem"><label><input type="checkbox" name="<?=h($method)?>_enabled" <?=!empty($methodRow['enabled'])?'checked':''?>>Enable method</label></div>
           <label>Display name</label><input name="<?=h($method)?>_display_name" maxlength="40" value="<?=h((string)$methodRow['display_name'])?>">
           <?php foreach (['personal'=>'Personal','agent'=>'Agent'] as $accountType=>$accountLabel): $account=$methodRow['accounts'][$accountType]; ?>
             <div class="checkitem" style="margin-top:10px"><label><input type="checkbox" name="<?=h($method)?>_<?=h($accountType)?>_enabled" <?=!empty($account['enabled'])?'checked':''?>>Enable <?=h($accountLabel)?> account</label></div>
             <label><?=h($accountLabel)?> receiving number</label><input name="<?=h($method)?>_<?=h($accountType)?>_number" value="<?=h((string)$account['number'])?>" placeholder="01XXXXXXXXX">
-            <label>Collector SIM number (optional)</label><input name="<?=h($method)?>_<?=h($accountType)?>_collector_sim_number" value="<?=h((string)$account['collector_sim_number'])?>" placeholder="01XXXXXXXXX">
+            <label>Collector SIM number (optional)</label><input name="<?=h($method)?>_<?=h($accountType)?>_collector_sim_number" value="<?=h((string)$account['collector_sim_number'])?>" placeholder="01XXXXXXXXX or +88017XXXXXXXX"><small class="muted">Optional. Invalid or empty SIM text is ignored; it will not block checkout page creation.</small>
             <label>Customer instruction (optional)</label><input name="<?=h($method)?>_<?=h($accountType)?>_instructions" value="<?=h((string)$account['instructions'])?>" maxlength="500">
             <label>Display order</label><input type="number" name="<?=h($method)?>_<?=h($accountType)?>_order" min="1" max="999" value="<?=h((string)$account['sort_order'])?>">
           <?php endforeach; ?>
           <label>SMS sender IDs (comma separated)</label><input name="<?=h($method)?>_sms_senders" value="<?=h(implode(',', $settings['sms_sender_allowlist'][$method] ?? []))?>">
-        </div>
+          </div>
+        </details>
       <?php endforeach; ?>
       </div>
-      <div class="panel" style="margin:12px 0 0;padding:13px;background:#0b1728">
-        <div class="checkitem"><label><input type="checkbox" name="qr_enabled" <?=!empty($settings['bangla_qr']['enabled'])?'checked':''?>>Enable static Bangla QR option</label></div>
-        <label>QR Image URL</label><input type="url" name="qr_image_url" value="<?=h((string)$settings['bangla_qr']['image_url'])?>" placeholder="https://example.com/qr.png">
-        <label>QR Merchant name</label><input name="qr_merchant_name" maxlength="80" value="<?=h((string)$settings['bangla_qr']['merchant_name'])?>">
-        <label>QR instructions</label><textarea name="qr_instructions" rows="2" maxlength="500"><?=h((string)$settings['bangla_qr']['instructions'])?></textarea>
-      </div>
+      <details style="margin:12px 0 0;padding:13px;border:1px solid #263a55;border-radius:14px;background:#0b1728">
+        <summary style="cursor:pointer;font-weight:700">Static Bangla QR settings · Optional</summary>
+        <div style="padding-top:12px">
+          <div class="checkitem"><label><input type="checkbox" name="qr_enabled" <?=!empty($settings['bangla_qr']['enabled'])?'checked':''?>>Enable static Bangla QR option</label></div>
+          <label>QR Image URL</label><input type="url" name="qr_image_url" value="<?=h((string)$settings['bangla_qr']['image_url'])?>" placeholder="https://example.com/qr.png">
+          <label>QR Merchant name</label><input name="qr_merchant_name" maxlength="80" value="<?=h((string)$settings['bangla_qr']['merchant_name'])?>">
+          <label>QR instructions</label><textarea name="qr_instructions" rows="2" maxlength="500"><?=h((string)$settings['bangla_qr']['instructions'])?></textarea>
+        </div>
+      </details>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="submit"><?= $profileId === '' ? 'Create checkout page' : 'Save page settings' ?></button></div>
     </form>
     <?php
@@ -2413,21 +2418,23 @@ function admin_page(): void {
     $allowedTabs = ['overview','transactions','unverified','duplicates','sms','api','endpoints','monitor','sim','devices','logs','data','updates','payments','pages','geteway','settings'];
     if (!in_array($tab, $allowedTabs, true)) $tab = 'overview';
     $appKeys = $verifyKeys = $devices = $transactions = $smsRows = $duplicateRows = $apiMetrics = $reportTotals = $firebaseDataView = $simRegistry = $systemLogs = [];
-    $publishedRelease = []; $publishedReleases = []; $hostedCheckout = pb_checkout_defaults(); $checkoutSessions = []; $checkoutProfiles = []; $getewayPayments = []; $getewayRefunds = []; $getewayQueryError = ''; 
+    $publishedRelease = []; $publishedReleases = []; $hostedCheckout = pb_checkout_defaults(); $checkoutSessions = []; $checkoutWebhooks = []; $checkoutProfiles = []; $getewayPayments = []; $getewayRefunds = []; $getewayQueryError = ''; 
     $dataNode = strtolower((string)($_GET['node'] ?? 'verification'));
     if (!in_array($dataNode, ['verification','devices','app_keys','api_keys','monthly_report','api_daily','hosted_checkout','checkout_profiles','geteway_payments','geteway_refunds','checkout_sessions','checkout_webhooks','merchant_orders','system_logs','txn_audit'], true)) $dataNode = 'verification';
     $verification = ['verify_number' => false, 'verify_amount' => true, 'verify_txn_id' => true, 'verify_method' => true, 'wait_seconds' => 10, 'poll_interval_ms' => 250, 'default_rate_limit_per_min' => 6000];
     $loadError = '';
     if (config_ready()) {
         try {
-            $needKeys = in_array($tab, ['overview','api','monitor','pages'], true);
+            $needAppKeys = in_array($tab, ['overview','api','monitor'], true);
+            $needVerifyKeys = in_array($tab, ['overview','api','monitor','pages'], true);
             $needDevices = in_array($tab, ['overview','devices','monitor'], true);
             $needTransactions = in_array($tab, ['overview','transactions','unverified'], true) || (isset($_GET['export']) && $_GET['export'] === 'transactions');
             $needSim = in_array($tab, ['overview','sim','transactions','unverified'], true);
             $needMetrics = in_array($tab, ['overview','api','monitor'], true);
             $needReports = in_array($tab, ['overview','sim'], true);
-            if ($needKeys) { $appKeys = fb_get('settings/app_upload_keys'); $verifyKeys = fb_get('settings/verification_api_keys'); }
-            if (in_array($tab, ['pages','api','payments','geteway'], true)) {
+            if ($needAppKeys) $appKeys = fb_get('settings/app_upload_keys');
+            if ($needVerifyKeys) $verifyKeys = fb_get('settings/verification_api_keys');
+            if (in_array($tab, ['pages','api'], true)) {
                 $checkoutProfiles = fb_get('checkout_profiles');
                 if (!is_array($checkoutProfiles)) $checkoutProfiles = [];
                 uasort($checkoutProfiles, static function ($a, $b) { return (int)($b['updated_at'] ?? $b['created_at'] ?? 0) <=> (int)($a['updated_at'] ?? $a['created_at'] ?? 0); });
@@ -2437,6 +2444,8 @@ function admin_page(): void {
             if ($tab === 'payments') {
                 $hostedCheckout = pb_checkout_settings();
                 $checkoutSessions = fb_query('checkout_sessions', ['orderBy' => '"created_at"', 'limitToLast' => '100']);
+                $checkoutWebhooks = fb_query('checkout_webhooks', ['orderBy' => '"created_at"', 'limitToLast' => '200']);
+                uasort($checkoutWebhooks, function ($a, $b) { return (int)($b['created_at'] ?? 0) <=> (int)($a['created_at'] ?? 0); });
                 uasort($checkoutSessions, function ($a, $b) { return (int)($b['created_at'] ?? 0) <=> (int)($a['created_at'] ?? 0); });
             }
             if ($tab === 'geteway') {
@@ -2772,6 +2781,55 @@ if (!empty($response['checkout_url'])) header('Location: '.$response['checkout_u
       <script>(function(){var f=document.getElementById('appUpdateForm');if(!f)return;var chunkSize=0;function request(fields,blob,onProgress){return new Promise(function(resolve,reject){var data=new FormData();Object.keys(fields).forEach(function(k){data.append(k,fields[k]);});if(blob)data.append('chunk',blob,'apk-part.bin');var x=new XMLHttpRequest();x.open('POST',location.pathname+'?tab=updates',true);x.onload=function(){var obj=null;try{obj=JSON.parse(x.responseText||'{}');}catch(e){}if(x.status>=200&&x.status<300&&obj&&obj.ok)resolve(obj);else reject(new Error(obj&&obj.message?obj.message:'Server upload failed (HTTP '+x.status+').'));};x.onerror=function(){reject(new Error('Network/DNS error during this APK part.'));};if(onProgress)x.upload.onprogress=onProgress;x.send(data);});}async function retry(fields,blob,progress){var last;for(var n=0;n<3;n++){try{return await request(fields,blob,progress);}catch(e){last=e;if(n<2)await new Promise(function(r){setTimeout(r,500*(n+1));});}}throw last;}f.addEventListener('submit',async function(e){e.preventDefault();var file=f.querySelector('input[type=file]').files[0];var status=document.getElementById('apkUploadStatus');var wrap=document.getElementById('apkUploadProgress');var bar=document.getElementById('apkUploadBar');var button=f.querySelector('button[type=submit],button:not([type])');if(!file){status.textContent='Select an APK file first.';return;}if(file.size<1000||file.size>128*1024*1024){status.textContent='APK must be between 1 KB and 128 MB.';return;}var csrf=f.getAttribute('data-csrf')||'';wrap.style.display='block';bar.style.width='0%';if(button)button.disabled=true;try{status.textContent='Starting secure upload…';var begin=await retry({action:'begin_app_upload',csrf:csrf,file_size:String(file.size),file_name:file.name},null);var id=begin.upload_id;chunkSize=Number(begin.chunk_size)||0;if(chunkSize<32768||chunkSize>256*1024)throw new Error('Server returned an invalid APK chunk size. Reload the page and retry.');var total=Number(begin.chunk_count)||Math.ceil(file.size/chunkSize);if(total!==Math.ceil(file.size/chunkSize))throw new Error('APK chunk plan does not match file size.');status.textContent='Uploading APK in '+total+' small parts…';var sent=0;for(var i=0;i<total;i++){var from=i*chunkSize;var to=Math.min(file.size,from+chunkSize);var part=file.slice(from,to);var base={action:'upload_app_chunk',csrf:csrf,upload_id:id,chunk_no:String(i)};status.textContent='Uploading APK part '+(i+1)+' of '+total+'…';await retry(base,part,function(ev){if(ev.lengthComputable){var pct=Math.min(99,Math.round(((sent+ev.loaded)/file.size)*100));bar.style.width=pct+'%';status.textContent='Uploading APK: '+pct+'% ('+((sent+ev.loaded)/1048576).toFixed(2)+' / '+(file.size/1048576).toFixed(2)+' MB)';}});sent+=part.size;var pct=Math.min(99,Math.round(sent/file.size*100));bar.style.width=pct+'%';status.textContent='Uploaded '+(i+1)+' / '+total+' parts · '+(sent/1048576).toFixed(2)+' MB';}status.textContent='All parts uploaded. Reassembling APK and checking package name…';var finish=await retry({action:'finish_app_upload',csrf:csrf,upload_id:id,version_name:f.querySelector('[name=version_name]').value,min_supported_version:f.querySelector('[name=min_supported_version]').value,release_notes:f.querySelector('[name=release_notes]').value},null);bar.style.width='100%';status.textContent='Published successfully: '+finish.version_name+' · '+(finish.size_bytes/1048576).toFixed(2)+' MB. SHA-256 and package name verified.';setTimeout(function(){location.reload();},1200);}catch(err){status.textContent='Upload failed: '+(err&&err.message?err.message:'Unknown error');}finally{if(button)button.disabled=false;}});var submitBtn=f.querySelector('button[type=submit]');if(submitBtn)submitBtn.disabled=false;})();</script>
     <?php elseif ($tab === 'pages'): ?>
       <section class="panel"><div class="panelhead"><h2>Checkout Pages</h2><span class="badge good">MULTI-WEBSITE</span></div><p>প্রতিটি Website-এর জন্য আলাদা hosted checkout profile তৈরি করুন। Method, receiving number, logo, instructions, allowed domain ও page enable/disable আলাদাভাবে নিয়ন্ত্রণ করুন। প্রতিটি page-এর জন্য API &amp; Keys থেকে একটি PBM Merchant API Key assign করুন। নতুন session নতুন settings snapshot নেবে; আগে তৈরি হওয়া payment link expiry পর্যন্ত আগের number/settings ব্যবহার করবে।</p><div class="stats"><div class="stat"><div class="label">TOTAL PAGES</div><div class="value blue"><?=number_format(count($checkoutProfiles))?></div></div><div class="stat"><div class="label">ACTIVE PAGES</div><div class="value mint"><?=number_format(count(array_filter($checkoutProfiles,static function($p){return is_array($p)&&!empty($p['enabled']);})))?></div></div><div class="stat"><div class="label">DISABLED PAGES</div><div class="value amber"><?=number_format(count($checkoutProfiles)-count(array_filter($checkoutProfiles,static function($p){return is_array($p)&&!empty($p['enabled']);})))?></div></div></div></section>
+      <section class="panel"><details class="checkout-api-guide"><summary style="cursor:pointer;font-size:15px;font-weight:700;color:#34c7a2">Checkout API · Integration guide &amp; examples</summary><div style="padding-top:14px">
+        <p><strong>Integration flow:</strong> Create this checkout page → enable a payment method → go to API &amp; Keys → create a Merchant API Key → bind it to this page → call Create Payment from your server → redirect the customer to <code>checkout_url</code> → verify payment status on your server or validate the signed webhook.</p>
+        <p class="sectionnote">Base URL: <code><?=h($publicBaseUrl)?></code> · Authentication: <code>X-API-Key: PBM_...</code> or <code>Authorization: Bearer PBM_...</code>. Keep the PBM key and webhook secret on your server only. Never add them to browser JavaScript, public source code or an Android APK.</p>
+        <div class="tablewrap"><table><thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead><tbody>
+          <tr><td>POST</td><td><code>/api/geteway/create-payment</code></td><td>Create a payment session; returns <code>pp_id</code> and <code>checkout_url</code>.</td></tr>
+          <tr><td>POST</td><td><code>/api/geteway/verify-payment</code></td><td>Verify a session using <code>pp_id</code>.</td></tr>
+          <tr><td>GET</td><td><code>/api/geteway/status?pp_id=...</code></td><td>Read current payment status.</td></tr>
+          <tr><td>POST</td><td><code>/api/geteway/transaction-status</code></td><td>v1 lookup by <code>invoice_number</code> or <code>order_id</code>.</td></tr>
+          <tr><td>POST</td><td><code>/api/geteway/v2/transaction-status</code></td><td>v2 lookup by <code>trxId</code> or <code>trx_id</code>.</td></tr>
+          <tr><td>POST</td><td><code>/api/geteway/cancel-payment</code></td><td>Cancel an open session.</td></tr>
+          <tr><td>POST</td><td><code>/api/geteway/refund-payment</code></td><td>Create a manual Admin-reviewed refund request; no automatic payout.</td></tr>
+          <tr><td>GET</td><td><code>/api/geteway/checkout/redirect?pp_id=...</code></td><td>Redirect to the page assigned to the merchant key.</td></tr>
+          <tr><td>GET</td><td><code>/checkout/{slug}/{pp_id}</code></td><td>Page-specific checkout URL pattern.</td></tr>
+        </tbody></table></div>
+        <h3 style="margin-top:16px">PHP server-side example</h3>
+        <div class="keybox" style="white-space:pre-wrap;overflow-wrap:anywhere">&lt;?php
+$baseUrl = '<?=h($publicBaseUrl)?>';
+$merchantKey = getenv('PAYMENT_GATEWAY_PBM_KEY');
+$order = loadTrustedOrderFromYourDatabase($orderId);
+$payload = [
+    'order_id' => (string)$order['id'],
+    'user_id' => (string)$order['user_id'],
+    'amount' => (float)$order['total_amount'],
+    'currency' => 'BDT',
+    'full_name' => (string)$order['customer_name'],
+    'mobile_number' => (string)$order['mobile'],
+    'return_url' => 'https://merchant.example/payment-return',
+    'cancel_url' => 'https://merchant.example/payment-cancel',
+    'webhook_url' => 'https://merchant.example/payment-webhook',
+    'description' => 'Order payment'
+];
+$ch = curl_init($baseUrl . '/api/geteway/create-payment');
+curl_setopt_array($ch, [
+    CURLOPT_POST => true,
+    CURLOPT_RETURNTRANSFER => true,
+    CURLOPT_HTTPHEADER => ['Content-Type: application/json', 'X-API-Key: ' . $merchantKey],
+    CURLOPT_POSTFIELDS => json_encode($payload),
+    CURLOPT_CONNECTTIMEOUT => 8,
+    CURLOPT_TIMEOUT => 25
+]);
+$response = curl_exec($ch);
+$httpCode = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
+if ($response === false || $httpCode &lt; 200 || $httpCode &gt;= 300) throw new RuntimeException('Payment session could not be created.');
+$result = json_decode($response, true, 512, JSON_THROW_ON_ERROR);
+if (empty($result['checkout_url']) || empty($result['pp_id'])) throw new RuntimeException('Gateway response is incomplete.');
+header('Location: ' . $result['checkout_url'], true, 303);
+exit;</div>
+        <p class="sectionnote">Calculate the amount from your own trusted order database, not the customer’s browser. A return URL is not payment proof. Mark the order paid only after server-side status verification or a valid HMAC-signed <code>payment.paid</code> webhook, using idempotent order updates. Refund requests are recorded for manual Admin payout; automatic MFS disbursement is not included.</p>
+      </div></details></section>
       <section class="panel"><div class="panelhead"><h2>Create a checkout page</h2><span class="badge">NEW WEBSITE</span></div><?php admin_checkout_page_form($csrf,'create_checkout_page',[]); ?></section>
       <?php if (!$checkoutProfiles): ?><section class="panel empty">No checkout pages have been created yet.</section><?php else: ?><section class="panel"><div class="panelhead"><h2>Find a checkout page</h2><span class="badge"><?=number_format(count($checkoutProfiles))?> pages</span></div><input id="checkoutPageSearch" type="search" placeholder="Search by website, page name or URL slug"><div class="sectionnote">প্রতিটি website-এর জন্য আলাদা page ও PBM key ব্যবহার করুন। Search করলে নিচের page list filter হবে।</div></section><?php foreach ($checkoutProfiles as $profileId=>$profileRow): if (!is_array($profileRow)) continue; $profileRow['id']=(string)$profileId; $pageUrl=$publicBaseUrl.'/checkout/'.(string)($profileRow['slug']??'').'/{pp_id}'; $boundKeys=[]; foreach($verifyKeys as $keyHash=>$keyRow){if(is_array($keyRow)&&!empty($keyRow['merchant_api_enabled'])&&(string)($keyRow['checkout_profile_id']??'')===(string)$profileId)$boundKeys[]=(string)($keyRow['label']??$keyRow['key_hint']??$keyHash);} ?>
         <section class="panel checkout-page-card" data-search="<?=h(u_lower((string)($profileRow['name']??'').' '.(string)($profileRow['slug']??'').' '.implode(' ',is_array($profileRow['allowed_domains']??null)?$profileRow['allowed_domains']:[])))?>"><div class="panelhead"><div><h2><?=h((string)($profileRow['name']??'Checkout page'))?></h2><div class="sub"><?=h((string)($profileRow['slug']??''))?></div></div><?=$badge(!empty($profileRow['enabled'])?'ACTIVE':'DISABLED',!empty($profileRow['enabled']))?></div>
@@ -2800,18 +2858,20 @@ if (!empty($response['checkout_url'])) header('Location: '.$response['checkout_u
         <section class="panel"><div class="panelhead"><h2>Payment accounts</h2><span class="badge">bKash · Nagad · Rocket</span></div>
           <div class="grid3">
           <?php foreach (['bkash'=>'bKash','nagad'=>'Nagad','rocket'=>'Rocket'] as $method=>$methodLabel): $methodCfg=$hostedCheckout['methods'][$method]??[]; ?>
-            <div class="panel" style="margin:0;padding:14px;background:#0b1728">
-              <div class="panelhead"><h2><?=h($methodLabel)?></h2><span class="badge <?=!empty($methodCfg['enabled'])?'good':''?>"><?=!empty($methodCfg['enabled'])?'ON':'OFF'?></span></div>
+            <details class="panel" style="margin:0;padding:14px;background:#0b1728">
+              <summary style="cursor:pointer;list-style:inside;font-weight:800;display:flex;align-items:center;justify-content:space-between"><span><?=h($methodLabel)?></span><span class="badge <?=!empty($methodCfg['enabled'])?'good':''?>"><?=!empty($methodCfg['enabled'])?'ON':'OFF'?></span></summary>
+              <div style="padding-top:9px">
               <div class="checkitem"><label><input type="checkbox" name="<?=$method?>_enabled" <?=!empty($methodCfg['enabled'])?'checked':''?>>Enable <?=h($methodLabel)?></label></div>
               <label>Display name</label><input name="<?=$method?>_display_name" maxlength="40" value="<?=h((string)($methodCfg['display_name']??$methodLabel))?>">
               <?php foreach (['personal'=>'Personal','agent'=>'Agent'] as $accountType=>$accountLabel): $accountCfg=$methodCfg['accounts'][$accountType]??[]; ?>
                 <div class="checkitem" style="margin-top:12px"><label><input type="checkbox" name="<?=$method?>_<?=$accountType?>_enabled" <?=!empty($accountCfg['enabled'])?'checked':''?>>Enable <?=h($accountLabel)?> account</label></div>
                 <label><?=h($accountLabel)?> recipient number</label><input name="<?=$method?>_<?=$accountType?>_number" maxlength="40" value="<?=h((string)($accountCfg['number']??''))?>" placeholder="01XXXXXXXXX">
                 <label>Display serial (smaller number appears first)</label><input type="number" min="1" max="999" name="<?=$method?>_<?=$accountType?>_order" value="<?=h((string)($accountCfg['sort_order']??1))?>">
-                <label>Collector SIM phone number (optional)</label><input name="<?=$method?>_<?=$accountType?>_collector_sim_number" maxlength="40" value="<?=h((string)($accountCfg['collector_sim_number']??''))?>" placeholder="017XXXXXXXX or +88017XXXXXXXX; leave blank if unused">
+                <label>Collector SIM phone number (optional)</label><input name="<?=$method?>_<?=$accountType?>_collector_sim_number" maxlength="40" value="<?=h((string)($accountCfg['collector_sim_number']??''))?>" placeholder="017XXXXXXXX or +88017XXXXXXXX; leave blank if unused"><small class="muted">Optional. If not a valid Bangladesh mobile number, this field is ignored and will not block checkout setup.</small>
                 <label><?=h($accountLabel)?> instructions (optional)</label><textarea name="<?=$method?>_<?=$accountType?>_instructions" rows="2" maxlength="500" placeholder="Open app → Send Money / Agent payment"><?=h((string)($accountCfg['instructions']??''))?></textarea>
               <?php endforeach; ?>
-            </div>
+              </div>
+            </details>
           <?php endforeach; ?>
           </div>
           <p class="sectionnote">প্রতিটি enabled account-এর serial 1–999 দিন। ছোট serial আগে দেখাবে; একই serial হলে bKash → Nagad → Rocket এবং Personal → Agent ক্রমে দেখাবে। Account type হিসেবে Personal অথবা Agent নির্ধারণ করুন। Customer পেজে Support tab দেখানো হয় না। এখানে কোনো secret API key বা OTP রাখা হয় না।</p>
@@ -2825,7 +2885,8 @@ if (!empty($response['checkout_url'])) header('Location: '.$response['checkout_u
           </div>
           <p class="sectionnote">Backend raw SMS body থেকে Amount, TrxID, payment type ও credit/debit আবার parse করে। Android থেকে পাঠানো amount/direction একা বিশ্বাস করা হয় না। OTP/PIN/security SMS বাদ থাকে।</p>
         </section>
-        <section class="panel"><div class="panelhead"><h2>Bangla QR · Static Merchant QR</h2><span class="badge">ACQUIRER-ISSUED QR</span></div>
+        <details class="panel"><summary style="cursor:pointer;font-weight:800;display:flex;align-items:center;justify-content:space-between"><span>Bangla QR · Static Merchant QR</span><span class="badge">ACQUIRER-ISSUED QR</span></summary>
+          <div style="padding-top:12px">
           <?php $qrAdmin = is_array($hostedCheckout['bangla_qr'] ?? null) ? $hostedCheckout['bangla_qr'] : []; ?>
           <div class="checkitem"><label><input type="checkbox" name="qr_enabled" <?=!empty($qrAdmin['enabled'])?'checked':''?>>Enable Bangla QR checkout option</label></div>
           <label>Bangla QR image URL (HTTPS)</label><input type="url" name="qr_image_url" maxlength="2048" value="<?=h((string)($qrAdmin['image_url']??''))?>" placeholder="https://your-domain.com/your-acquirer-issued-bangla-qr.png">
@@ -2835,8 +2896,9 @@ if (!empty($response['checkout_url'])) header('Location: '.$response['checkout_u
           </div>
           <label>QR payment instructions</label><textarea name="qr_instructions" rows="3" maxlength="500"><?=h((string)($qrAdmin['instructions']??''))?></textarea>
           <p class="sectionnote">এখানে আপনার ব্যাংক/MFS/acquirer থেকে পাওয়া আসল Bangla QR image দিন। এই সংস্করণে Static QR সমর্থিত: গ্রাহক তার bank/MFS app দিয়ে Scan to Pay করে checkout-এ দেখানো exact amount নিজে লিখবে। QR দেখানো মাত্র payment সফল হবে না; নির্বাচিত wallet provider-এর Bangla QR credit SMS, Amount এবং TxnID মিলতে হবে। Dynamic amount QR তৈরি করতে acquirer-এর authenticated API/onboarding integration প্রয়োজন; কোনো random QR payload তৈরি করা হবে না।</p>
-          <button style="margin-top:14px">Save Hosted Checkout settings</button>
-        </section>
+          </div>
+        </details>
+        <section class="panel" style="padding-top:13px"><button>Save Hosted Checkout settings</button></section>
       </form>
       <section class="panel"><div class="panelhead"><h2>Merchant integration · Create a payment link</h2><span class="badge good">PBM MERCHANT API</span></div>
         <p>Admin → API &amp; Keys থেকে PBM Merchant API Key তৈরি করুন। Merchant server নিজের database থেকে order amount ও user ID নিয়ে নিচের endpoint call করবে। Browser JavaScript সরাসরি PBM key ব্যবহার করবে না।</p>
@@ -2856,7 +2918,7 @@ Content-Type: application/json
       <section class="panel"><div class="panelhead"><h2>Recent Hosted Checkout sessions</h2><span class="badge"><?=number_format(count($checkoutSessions))?> latest</span></div>
         <div class="tablewrap"><table><thead><tr><th>Created</th><th>Invoice</th><th>Customer</th><th>Amount</th><th>Method</th><th>TxnID</th><th>Webhook</th><th>Payment Status</th><th>Action</th></tr></thead><tbody>
         <?php if(!$checkoutSessions): ?><tr><td colspan="9" class="empty">No hosted checkout sessions yet.</td></tr><?php else: foreach($checkoutSessions as $sessionHash=>$checkoutRow): if(!is_array($checkoutRow))continue; $checkoutStatus=strtolower((string)($checkoutRow['status']??'unknown')); ?>
-          <tr><td><?=!empty($checkoutRow['created_at'])?h(date('d/m/Y H:i',(int)$checkoutRow['created_at'])):'—'?></td><td><?=h((string)($checkoutRow['invoice_id']??''))?></td><td><?=h((string)($checkoutRow['customer_name']??''))?><?php if(!empty($checkoutRow['external_user_id'])):?><small class="muted">User: <?=h((string)$checkoutRow['external_user_id'])?></small><?php endif;?></td><td><?=h(money((float)($checkoutRow['amount']??0)))?></td><td><?=h(strtoupper((string)($checkoutRow['verified_method']??'')))?></td><td><?=h((string)($checkoutRow['verified_txn_id']??''))?></td><td><?php $hookRow=[];try{$hookRow=fb_get('checkout_webhooks/'.(string)$sessionHash);}catch(Throwable $ignored){} $hookStatus=(string)($hookRow['status']??(!empty($checkoutRow['webhook_url'])?'pending':'—')); ?><?=$badge(strtoupper($hookStatus),$hookStatus==='delivered')?></td><td><?=$badge(strtoupper($checkoutStatus),$checkoutStatus==='paid')?></td><td><?php if($checkoutStatus==='open'): ?><form method="post" onsubmit="return confirm('Cancel this checkout session?')"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="checkout_cancel_admin"><input type="hidden" name="session_hash" value="<?=h((string)$sessionHash)?>"><button class="danger small">Cancel</button></form><?php else: ?><span class="muted">—</span><?php endif;?></td></tr>
+          <tr><td><?=!empty($checkoutRow['created_at'])?h(date('d/m/Y H:i',(int)$checkoutRow['created_at'])):'—'?></td><td><?=h((string)($checkoutRow['invoice_id']??''))?></td><td><?=h((string)($checkoutRow['customer_name']??''))?><?php if(!empty($checkoutRow['external_user_id'])):?><small class="muted">User: <?=h((string)$checkoutRow['external_user_id'])?></small><?php endif;?></td><td><?=h(money((float)($checkoutRow['amount']??0)))?></td><td><?=h(strtoupper((string)($checkoutRow['verified_method']??'')))?></td><td><?=h((string)($checkoutRow['verified_txn_id']??''))?></td><td><?php $hookRow=$checkoutWebhooks[(string)$sessionHash]??[]; $hookStatus=(string)($hookRow['status']??(!empty($checkoutRow['webhook_url'])?'pending':'—')); ?><?=$badge(strtoupper($hookStatus),$hookStatus==='delivered')?></td><td><?=$badge(strtoupper($checkoutStatus),$checkoutStatus==='paid')?></td><td><?php if($checkoutStatus==='open'): ?><form method="post" onsubmit="return confirm('Cancel this checkout session?')"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="checkout_cancel_admin"><input type="hidden" name="session_hash" value="<?=h((string)$sessionHash)?>"><button class="danger small">Cancel</button></form><?php else: ?><span class="muted">—</span><?php endif;?></td></tr>
         <?php endforeach; endif; ?></tbody></table></div>
         <p class="sectionnote">এখানে সাম্প্রতিক ১০০টি session দেখানো হয়। Paid session API verification-এর মাধ্যমে atomicভাবে consume করা হয়েছে; Admin status edit দিয়ে আবার unused করা যাবে না।</p>
       </section>

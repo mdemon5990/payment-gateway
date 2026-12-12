@@ -1,4 +1,4 @@
-# Altare Deployment — Payment Gateway 4.8.1
+# Altare Deployment — Payment Gateway 4.8.2
 
 ## Environment Variables
 
@@ -17,7 +17,7 @@ Optional: `PB_WEBHOOK_DISPATCH_SECRET` only when using the protected manual webh
 ## Docker Image
 
 ```text
-ghcr.io/mdemon5990/payment-gateway:v4.8.1
+ghcr.io/mdemon5990/payment-gateway:v4.8.2
 ```
 
 Altare Docker App internal port: `10000`. Use the existing App and Firebase project. Keep the production HTTPS domain unchanged.
@@ -27,7 +27,7 @@ Altare Docker App internal port: `10000`. Use the existing App and Firebase proj
 1. Upload the files in `Backend/` to the repository's `Backend/` folder, or use the flat Backend upload pack at repository root if the current workflow detects flat layout.
 2. Keep `.github/workflows/publish-image.yml` at the exact repository path.
 3. Commit and wait for every PHP syntax/test and Docker publication step to succeed.
-4. Redeploy the exact `v4.8.1` image in the existing Altare Docker App.
+4. Redeploy the exact `v4.8.2` image in the existing Altare Docker App.
 
 ## Firebase Rules
 
@@ -53,7 +53,7 @@ https://payment-gateway.go.altare.global/api/health
 https://payment-gateway.go.altare.global/admin
 ```
 
-Expected `/api/health`: `ok:true`, `configured:true`, `firebase:true`, `backend_version:4.8.1`.
+Expected `/api/health`: `ok:true`, `configured:true`, `firebase:true`, `backend_version:4.8.2`.
 
 ## Operational Limits
 

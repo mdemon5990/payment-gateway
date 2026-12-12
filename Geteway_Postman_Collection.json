@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Payment Gateway Geteway API v4.8.1",
+    "name": "Payment Gateway Geteway API v4.8.2",
     "description": "First-party Firebase-backed hosted checkout and merchant API. Keep PBM and webhook secrets in Postman local/current values only. Do not export real credentials.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },

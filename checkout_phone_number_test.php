@@ -3,7 +3,8 @@
 define('PB_BOOTSTRAPPED', true);
 function u_lower(string $value): string { return strtolower($value); }
 function u_substr(string $value, int $start, ?int $length = null): string { return function_exists('mb_substr') ? mb_substr($value, $start, $length, 'UTF-8') : ($length === null ? substr($value, $start) : substr($value, $start, $length)); }
-function fb_get(string $path) { return null; }
+function fb_get(string $path) { global $testFirebase; return $testFirebase[$path] ?? null; }
+$testFirebase = [];
 require_once __DIR__ . '/checkout.php';
 
 $cases = [
@@ -45,8 +46,42 @@ try {
 } catch (Throwable $e) {
     $failures[] = 'Invalid optional collector SIM value blocked Hosted Checkout: ' . $e->getMessage();
 }
+
+$bkashPost = [
+    'checkout_enabled' => '1',
+    'bkash_enabled' => '1',
+    'bkash_personal_enabled' => '1',
+    'bkash_personal_number' => '+880 1712-345678',
+    'bkash_personal_collector_sim_number' => 'SIM 1'
+];
+try {
+    $saved = pb_checkout_save_from_post($bkashPost);
+    $account = $saved['methods']['bkash']['accounts']['personal'];
+    if (($account['number'] ?? '') !== '01712345678') $failures[] = 'bKash personal receiving number was not normalized.';
+    if (($account['collector_sim_number'] ?? '') !== '') $failures[] = 'Invalid optional bKash personal collector SIM was not cleared.';
+} catch (Throwable $e) {
+    $failures[] = 'Invalid optional bKash personal collector SIM blocked page creation: ' . $e->getMessage();
+}
+$bkashPost['bkash_personal_collector_sim_number'] = 'SIM 1: Grameenphone +880 1712-345678';
+try {
+    $saved = pb_checkout_save_from_post($bkashPost);
+    if (($saved['methods']['bkash']['accounts']['personal']['collector_sim_number'] ?? '') !== '01712345678') $failures[] = 'bKash personal collector SIM with carrier text was not normalized.';
+} catch (Throwable $e) {
+    $failures[] = 'Valid bKash personal collector SIM was rejected: ' . $e->getMessage();
+}
+
+$testFirebase['settings/hosted_checkout'] = [
+    'methods' => ['bkash' => ['accounts' => ['personal' => ['collector_sim_number' => 'SIM 1']]]]
+];
+try {
+    $loaded = pb_checkout_settings();
+    if (($loaded['methods']['bkash']['accounts']['personal']['collector_sim_number'] ?? '') !== '') $failures[] = 'Legacy invalid optional bKash collector SIM was not ignored on settings load.';
+} catch (Throwable $e) {
+    $failures[] = 'Legacy invalid optional bKash collector SIM broke settings load: ' . $e->getMessage();
+}
+
 if ($failures) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     exit(1);
 }
-echo 'PASS: 10 BD MFS number formats and Nagad optional collector SIM settings.' . PHP_EOL;
+echo 'PASS: BD MFS number formats plus Nagad and bKash optional collector SIM cases.' . PHP_EOL;

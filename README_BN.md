@@ -1,4 +1,4 @@
-# Payment Gateway Backend 4.8.1
+# Payment Gateway Backend 4.8.2
 
 PHP 8.3 + Apache + Firebase Realtime Database backend for the Android bKash/Nagad/Rocket SMS collector, PBV verification, multi-merchant hosted checkout pages, first-party Geteway APIs and signed merchant webhooks.
 

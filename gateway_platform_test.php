@@ -27,6 +27,12 @@ $assert(strpos($checkout, 'page_snapshot') !== false, 'sessions snapshot page br
 $assert(strpos($index, 'checkout_profiles') !== false, 'Admin handles Firebase checkout profile data');
 $assert(strpos($index, 'allowed_domains') !== false, 'Admin domain allowlist exists');
 $assert(strpos($index, 'PBM') !== false, 'Admin creates PBM merchant keys');
+$assert(strpos($index, 'Checkout API · Integration guide &amp; examples') !== false, 'Checkout Pages shows a built-in API integration guide');
+$assert(strpos($index, 'PAYMENT_GATEWAY_PBM_KEY') !== false, 'Checkout API guide uses a server-side environment key');
+$assert(strpos($index, 'X-API-Key') !== false, 'Checkout API guide documents merchant authentication');
+$assert(strpos($index, "\$needVerifyKeys = in_array(\$tab, ['overview','api','monitor','pages'], true);") !== false, 'Monitor tab loads its verification-key statistics');
+$assert(strpos($index, "fb_query('checkout_webhooks'") !== false, 'Payments page batches webhook history rather than loading one Firebase request per session');
+$assert(strpos($index, 'Optional. If not a valid Bangladesh mobile number') !== false, 'Optional invalid collector SIM input does not block Hosted Checkout configuration');
 $assert(strpos($webhooks, 'X-PB-Signature') !== false, 'merchant webhook is HMAC signed');
 $assert(strpos($webhooks, 'checkout_webhooks') !== false, 'webhook has Firebase outbox');
 $assert(strpos($htaccess, 'checkout/([a-z0-9]') !== false, 'page-specific checkout rewrite exists');

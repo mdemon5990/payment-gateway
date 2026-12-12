@@ -35,6 +35,18 @@
       ".indexOn": [
         "created_at"
       ]
+    },
+    "geteway_payments": {
+      ".indexOn": [
+        "created_at",
+        "status"
+      ]
+    },
+    "geteway_refunds": {
+      ".indexOn": [
+        "created_at",
+        "status"
+      ]
     }
   }
 }

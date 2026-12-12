@@ -1,5 +1,5 @@
 FROM php:8.3-apache
-LABEL org.opencontainers.image.title="Payment Gateway" org.opencontainers.image.version="4.5.5"
+LABEL org.opencontainers.image.title="Payment Gateway" org.opencontainers.image.version="4.8.1"
 RUN apt-get update && apt-get install -y --no-install-recommends curl libcurl4-openssl-dev libonig-dev libzip-dev \
     && docker-php-ext-install curl mbstring zip \
     && a2enmod headers rewrite \
@@ -18,6 +18,7 @@ COPY transaction_claim.php /var/www/html/transaction_claim.php
 COPY index.php /var/www/html/index.php
 COPY checkout.php /var/www/html/checkout.php
 COPY merchant_webhooks.php /var/www/html/merchant_webhooks.php
+COPY geteway.php /var/www/html/geteway.php
 COPY htaccess.conf /var/www/html/.htaccess
 RUN chown -R www-data:www-data /var/www/html
 EXPOSE 10000

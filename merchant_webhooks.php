@@ -39,16 +39,34 @@ function pb_checkout_webhook_target(string $url): array {
 }
 
 function pb_checkout_webhook_payload(array $session, string $sessionHash): array {
+    $paidAt = (int)($session['verified_at'] ?? time());
+    $amount = (float)($session['amount'] ?? 0);
+    $invoice = (string)($session['order_id'] ?? $session['invoice_id'] ?? '');
+    $trxId = (string)($session['verified_txn_id'] ?? '');
+    $method = (string)($session['verified_method'] ?? '');
     return [
         'id' => 'evt_' . substr($sessionHash, 0, 32),
         'type' => 'payment.paid',
-        'created_at' => time(),
+        'created_at' => $paidAt,
+        'invoice_number' => $invoice,
+        'trx_status' => 'Success',
+        'trx_id' => $trxId,
+        'trx_amount' => $amount,
+        'request_amount' => number_format($amount, 2, '.', ''),
+        'payment_amount' => number_format($amount, 2, '.', ''),
+        'order_date_time' => date('Y-m-d H:i:s', $paidAt),
+        'payment_method' => $method,
+        'reference' => (string)($session['metadata']['reference'] ?? ''),
+        'checkout_items' => (string)($session['description'] ?? ''),
         'data' => [
             'order_id' => (string)($session['order_id'] ?? $session['invoice_id'] ?? ''),
             'invoice_id' => (string)($session['invoice_id'] ?? ''),
             'payment_session_id' => (string)($session['session_hash_hint'] ?? substr($sessionHash, 0, 12)),
             'user_id' => (string)($session['external_user_id'] ?? ''),
             'customer_name' => (string)($session['customer_name'] ?? ''),
+            'customer_email' => (string)($session['customer_email'] ?? ''),
+            'customer_mobile' => (string)($session['customer_mobile'] ?? ''),
+            'payment_id' => (string)($session['payment_id'] ?? ''),
             'amount' => (float)($session['amount'] ?? 0),
             'currency' => (string)($session['currency'] ?? 'BDT'),
             'status' => 'paid',
@@ -160,6 +178,9 @@ function pb_checkout_dispatch_session_webhook(string $sessionHash): void {
 }
 
 function pb_checkout_on_paid(array $session): void {
+    if (function_exists('geteway_sync_payment_index')) {
+        try { geteway_sync_payment_index(['record' => $session]); } catch (Throwable $ignored) {}
+    }
     $sessionHash = (string)($session['session_hash'] ?? '');
     if ($sessionHash === '' || !preg_match('/^[a-f0-9]{64}$/', $sessionHash)) return;
     try {

@@ -1,0 +1,89 @@
+<?php
+declare(strict_types=1);
+define('PB_BOOTSTRAPPED', true);
+$GLOBALS['PB_PROFILE_TEST_DATA'] = [];
+function u_lower(string $value): string { return strtolower($value); }
+function u_substr(string $value, int $start, ?int $length = null): string { return $length === null ? substr($value, $start) : substr($value, $start, $length); }
+function fb_get(string $path) {
+    $node = $GLOBALS['PB_PROFILE_TEST_DATA'];
+    foreach (explode('/', trim($path, '/')) as $part) {
+        if (!is_array($node) || !array_key_exists($part, $node)) return null;
+        $node = $node[$part];
+    }
+    return $node;
+}
+require_once __DIR__ . '/checkout.php';
+require_once __DIR__ . '/geteway.php';
+require_once __DIR__ . '/merchant_webhooks.php';
+
+$checks = 0;
+$assert = static function (bool $condition, string $label) use (&$checks): void {
+    $checks++;
+    if (!$condition) { fwrite(STDERR, 'FAIL: ' . $label . PHP_EOL); exit(1); }
+};
+
+$settings = pb_checkout_defaults();
+$settings['enabled'] = true;
+$settings['brand_name'] = 'Shop One';
+$settings['methods']['bkash']['enabled'] = true;
+$settings['methods']['bkash']['accounts']['personal']['enabled'] = true;
+$settings['methods']['bkash']['accounts']['personal']['number'] = '01712345678';
+$GLOBALS['PB_PROFILE_TEST_DATA']['checkout_profiles']['shop-one-01'] = [
+    'id' => 'shop-one-01', 'name' => 'Shop One', 'slug' => 'shop-one', 'enabled' => true,
+    'allowed_domains' => ['shop.example.com', 'WWW.SHOP.EXAMPLE.COM.'], 'settings' => $settings
+];
+$GLOBALS['PB_PROFILE_TEST_DATA']['checkout_profiles']['shop-two-02'] = [
+    'id' => 'shop-two-02', 'name' => 'Shop Two', 'slug' => 'shop-two', 'enabled' => false,
+    'allowed_domains' => ['shop-two.example.com'], 'settings' => $settings
+];
+$GLOBALS['PB_PROFILE_TEST_DATA']['settings']['hosted_checkout'] = $settings;
+
+$bundle = geteway_profile_for_key(['hash' => str_repeat('a', 64), 'record' => ['checkout_profile_id' => 'shop-one-01']]);
+$assert($bundle['id'] === 'shop-one-01', 'merchant key resolves its bound profile');
+$assert($bundle['slug'] === 'shop-one', 'profile slug returned');
+$assert($bundle['name'] === 'Shop One', 'profile name returned');
+$assert(in_array('shop.example.com', $bundle['allowed_domains'], true), 'allowed domain preserved');
+$assert(in_array('www.shop.example.com', $bundle['allowed_domains'], true), 'domain lowercased and trailing dot removed');
+$assert(count(pb_checkout_clean_options($bundle['settings'])) === 1, 'page exposes only its enabled bKash account');
+$assert(pb_checkout_clean_options($bundle['settings'])[0]['number'] === '01712345678', 'page-specific receiving number loaded');
+$token = str_repeat('a', 64);
+$assert(pb_checkout_payment_url('https://gateway.example', ['checkout_profile_slug' => 'shop-one'], $token) === 'https://gateway.example/checkout/shop-one/' . $token, 'profile checkout URL is page-specific');
+$assert(pb_checkout_payment_url('https://gateway.example', [], $token) === 'https://gateway.example/pay/' . $token, 'legacy checkout URL remains compatible');
+
+$disabledRejected = false;
+try { geteway_profile_for_key(['hash' => str_repeat('b', 64), 'record' => ['checkout_profile_id' => 'shop-two-02']]); }
+catch (DomainException $e) { $disabledRejected = true; }
+$assert($disabledRejected, 'disabled checkout page rejects new API payment creation');
+
+$legacy = geteway_profile_for_key(['hash' => str_repeat('c', 64), 'record' => []]);
+$assert(!empty($legacy['legacy']), 'unbound legacy key keeps global checkout compatibility');
+$assert(($legacy['settings']['brand_name'] ?? '') === 'Shop One', 'legacy settings fallback loaded');
+
+$payload = pb_checkout_webhook_payload([
+    'order_id' => 'ORDER-1', 'invoice_id' => 'ORDER-1', 'amount' => 450,
+    'verified_txn_id' => 'NAGAD123456', 'verified_method' => 'nagad',
+    'verified_at' => 1790000000, 'description' => 'Test order',
+    'metadata' => ['reference' => 'REF-1'], 'external_user_id' => 'USER-1',
+    'session_hash_hint' => 'abcdef123456'
+], str_repeat('d', 64));
+$assert(($payload['type'] ?? '') === 'payment.paid', 'webhook event type');
+$assert(($payload['invoice_number'] ?? '') === 'ORDER-1', 'flat invoice number included');
+$assert(($payload['trx_status'] ?? '') === 'Success', 'flat transaction status included');
+$assert(($payload['trx_id'] ?? '') === 'NAGAD123456', 'flat transaction id included');
+$assert((float)($payload['trx_amount'] ?? 0) === 450.0, 'flat amount included');
+$assert(($payload['payment_method'] ?? '') === 'nagad', 'flat method included');
+
+$admin = file_get_contents(__DIR__ . '/index.php');
+$routes = file_get_contents(__DIR__ . '/geteway.php');
+$rewrite = file_get_contents(__DIR__ . '/htaccess.conf');
+$assert(strpos((string)$admin, 'create_checkout_page') !== false, 'Admin can create checkout pages');
+$assert(strpos((string)$admin, 'update_checkout_page') !== false, 'Admin can update checkout pages');
+$assert(strpos((string)$admin, 'toggle_checkout_page') !== false, 'Admin can enable or disable checkout pages');
+$assert(strpos((string)$admin, 'bind_merchant_key_page') !== false, 'PBM key can be assigned to a checkout page');
+$assert(strpos((string)$admin, 'Checkout Pages') !== false, 'Admin has Checkout Pages management view');
+$assert(strpos((string)$routes, "api/geteway/transaction-status") !== false, 'v1 transaction-status route exists');
+$assert(strpos((string)$routes, "api/geteway/v2/transaction-status") !== false, 'v2 transaction-status route exists');
+$assert(strpos((string)$routes, "api/geteway/cancel-payment") !== false, 'cancel-payment route exists');
+$assert(strpos((string)$rewrite, 'checkout/([a-z0-9]') !== false, 'Apache rewrite supports page-specific checkout path');
+
+echo 'PASS: ' . $checks . ' checkout profile, multi-site, webhook and route assertions.' . PHP_EOL;

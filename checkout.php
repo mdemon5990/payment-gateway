@@ -48,9 +48,14 @@ function pb_checkout_defaults(): array {
     ];
 }
 
-function pb_checkout_settings(): array {
+function pb_checkout_settings(string $profileId = ''): array {
     $defaults = pb_checkout_defaults();
-    $saved = fb_get('settings/hosted_checkout');
+    if ($profileId !== '') {
+        if (!preg_match('/^[a-z0-9_-]{8,48}$/', $profileId)) throw new InvalidArgumentException('Checkout page identifier is invalid.');
+        $saved = fb_get('checkout_profiles/' . $profileId . '/settings');
+    } else {
+        $saved = fb_get('settings/hosted_checkout');
+    }
     if (!is_array($saved)) $saved = [];
     $settings = array_replace_recursive($defaults, $saved);
     
@@ -565,8 +570,16 @@ function pb_checkout_cancel_session(string $sessionHash, bool $admin = false): a
     return ['http_code'=>200, 'ok'=>true, 'status'=>'cancelled', 'message'=>'Checkout session cancelled.'];
 }
 
+
+function pb_checkout_payment_url(string $baseUrl, array $session, string $token): string {
+    $slug = strtolower(trim((string)($session['checkout_profile_slug'] ?? ($session['page_snapshot']['profile_slug'] ?? ''))));
+    if ($slug !== '' && preg_match('/^[a-z0-9][a-z0-9-]{1,47}$/', $slug)) return $baseUrl . '/checkout/' . rawurlencode($slug) . '/' . $token;
+    return $baseUrl . '/pay/' . $token;
+}
+
 function pb_checkout_create_session_record(array $body, array $key, string $source = 'merchant_api'): array {
-    $settings = pb_checkout_settings();
+    $profileBundle = function_exists('geteway_profile_for_key') ? geteway_profile_for_key($key) : ['id'=>'','slug'=>'','name'=>'','settings'=>pb_checkout_settings(),'allowed_domains'=>[]];
+    $settings = $profileBundle['settings'];
     if (empty($settings['enabled'])) throw new RuntimeException('Hosted Checkout is disabled by administrator.');
     if (empty($key['record']['active']) || empty($key['record']['merchant_api_enabled'])) {
         throw new InvalidArgumentException('A dedicated active PBM Merchant API key is required. Create one from Admin → API & Keys.');
@@ -584,11 +597,18 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
     $customerName = trim((string)($body['customer_name'] ?? ($customer['name'] ?? '')));
     if (strlen($customerName) > 100) throw new InvalidArgumentException('customer_name is limited to 100 characters.');
     if ($source === 'merchant_api' && $customerName === '') throw new InvalidArgumentException('customer_name is required for Merchant API orders.');
+    $customerEmail = trim((string)($body['customer_email'] ?? ''));
+    if ($customerEmail !== '' && (!filter_var($customerEmail, FILTER_VALIDATE_EMAIL) || strlen($customerEmail) > 180)) throw new InvalidArgumentException('customer_email is invalid.');
+    $customerMobileRaw = trim((string)($body['customer_mobile'] ?? ''));
+    $customerMobile = $customerMobileRaw === '' ? '' : pb_checkout_normalize_bd_mfs_number($customerMobileRaw);
+    if ($customerMobileRaw !== '' && $customerMobile === '') throw new InvalidArgumentException('customer_mobile must be a valid Bangladesh mobile number.');
     $externalUserId = trim((string)($body['user_id'] ?? ($body['external_user_id'] ?? '')));
     if ($externalUserId !== '' && (!preg_match('/^[A-Za-z0-9._:@\/-]{1,128}$/', $externalUserId))) throw new InvalidArgumentException('user_id may contain letters, numbers, dot, underscore, colon, slash and hyphen only.');
     if ($source !== 'admin' && $externalUserId === '') throw new InvalidArgumentException('user_id is required so the merchant account can be credited after payment.');
     $returnUrl = trim((string)($body['return_url'] ?? ''));
     if (strlen($returnUrl) > 2048 || ($returnUrl !== '' && pb_checkout_https_url($returnUrl) === '')) throw new InvalidArgumentException('return_url must be a valid HTTPS URL no longer than 2048 characters.');
+    $cancelUrl = trim((string)($body['cancel_url'] ?? $returnUrl));
+    if (strlen($cancelUrl) > 2048 || ($cancelUrl !== '' && pb_checkout_https_url($cancelUrl) === '')) throw new InvalidArgumentException('cancel_url must be a valid HTTPS URL no longer than 2048 characters.');
     $webhookUrl = trim((string)($body['webhook_url'] ?? ''));
     if (strlen($webhookUrl) > 2048) throw new InvalidArgumentException('webhook_url must be no longer than 2048 characters.');
     if ($webhookUrl !== '') {
@@ -599,6 +619,16 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
         }
         if (empty($key['record']['merchant_api_enabled'])) throw new InvalidArgumentException('webhook_url requires a Merchant API key created from Admin → API & Keys.');
         if (empty($key['record']['webhook_secret_cipher'])) throw new RuntimeException('Merchant webhook secret is not configured. Rotate/create the Merchant API key again.');
+    }
+    $allowedDomains = is_array($profileBundle['allowed_domains'] ?? null) ? $profileBundle['allowed_domains'] : [];
+    if ($allowedDomains) {
+        foreach (['return_url'=>$returnUrl, 'cancel_url'=>$cancelUrl, 'webhook_url'=>$webhookUrl] as $urlField=>$candidateUrl) {
+            if ($candidateUrl === '') continue;
+            $candidateHost = strtolower(rtrim((string)(parse_url($candidateUrl, PHP_URL_HOST) ?? ''), '.'));
+            if ($candidateHost === '' || !in_array($candidateHost, $allowedDomains, true)) {
+                throw new InvalidArgumentException($urlField . ' host is not registered for this checkout page. Add the domain in Admin → Checkout Pages.');
+            }
+        }
     }
     $invoiceId = trim((string)($body['order_id'] ?? ($body['invoice_id'] ?? '')));
     if ($source === 'merchant_api' && $invoiceId === '') throw new InvalidArgumentException('order_id is required for Merchant API orders.');
@@ -618,18 +648,29 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
         'currency' => 'BDT',
         'invoice_id' => u_substr($invoiceId, 0, 100),
         'order_id' => u_substr($invoiceId, 0, 100),
+        'payment_id' => $token,
+        'gateway' => 'geteway',
+        'checkout_profile_id' => (string)($profileBundle['id'] ?? ''),
+        'checkout_profile_slug' => (string)($profileBundle['slug'] ?? ''),
+        'checkout_profile_name' => (string)($profileBundle['name'] ?? ''),
         'description' => u_substr(trim((string)($body['description'] ?? '')), 0, 180),
         'customer_name' => u_substr($customerName, 0, 100),
+        'customer_email' => $customerEmail,
+        'customer_mobile' => $customerMobile,
         'external_user_id' => u_substr($externalUserId, 0, 128),
         'metadata' => $metadata,
         'merchant_name' => (string)$settings['brand_name'],
         'return_url' => $returnUrl,
+        'cancel_url' => $cancelUrl,
         'webhook_url' => $webhookUrl,
         'merchant_key_hash' => (string)$key['hash'],
         'verification_key_hash' => (string)$key['hash'],
         'available_options' => $options,
         'page_snapshot' => [
             'brand_name' => (string)$settings['brand_name'],
+            'profile_id' => (string)($profileBundle['id'] ?? ''),
+            'profile_slug' => (string)($profileBundle['slug'] ?? ''),
+            'profile_name' => (string)($profileBundle['name'] ?? ''),
             'logo_url' => (string)$settings['logo_url'],
             'payment_note' => (string)$settings['payment_note'],
             'bangla_qr' => is_array($settings['bangla_qr'] ?? null) ? $settings['bangla_qr'] : [],
@@ -651,6 +692,7 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
     $tokenCipher = function_exists('encrypt_admin_key') ? encrypt_admin_key($token) : [];
     $orderIndex = [
         'order_id' => $invoiceId, 'session_hash' => $tokenHash,
+        'checkout_profile_id' => (string)($profileBundle['id'] ?? ''),
         'created_at' => time(), 'source' => $source
     ];
     
@@ -683,8 +725,12 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
             && strtoupper((string)($existingSession['currency'] ?? '')) === $currency
             && hash_equals((string)($existingSession['external_user_id'] ?? ''), $externalUserId)
             && hash_equals((string)($existingSession['customer_name'] ?? ''), $customerName)
+            && hash_equals((string)($existingSession['customer_email'] ?? ''), $customerEmail)
+            && hash_equals((string)($existingSession['customer_mobile'] ?? ''), $customerMobile)
             && (string)($existingSession['source'] ?? '') === $source
+            && (string)($existingSession['checkout_profile_id'] ?? '') === (string)($profileBundle['id'] ?? '')
             && (string)($existingSession['return_url'] ?? '') === $returnUrl
+            && (string)($existingSession['cancel_url'] ?? '') === $cancelUrl
             && (string)($existingSession['webhook_url'] ?? '') === $webhookUrl
             && (string)($existingSession['description'] ?? '') === u_substr(trim((string)($body['description'] ?? '')), 0, 180)
             && $metadataMatches;
@@ -692,7 +738,7 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
             return [
                 'ok' => true, 'reused_existing' => true,
                 'session_id' => $existingToken,
-                'payment_url' => $baseUrl . '/pay/' . $existingToken,
+                'payment_url' => pb_checkout_payment_url($baseUrl, $existingSession, $existingToken),
                 'status' => (string)($existingSession['status'] ?? 'unknown'),
                 'order_id' => (string)($existingSession['order_id'] ?? $invoiceId),
                 'invoice_id' => (string)($existingSession['invoice_id'] ?? $invoiceId),
@@ -710,7 +756,7 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
         'ok' => true,
         'reused_existing' => false,
         'session_id' => $token,
-        'payment_url' => $baseUrl . '/pay/' . $token,
+        'payment_url' => pb_checkout_payment_url($baseUrl, $session, $token),
         'status' => 'open',
         'order_id' => $invoiceId,
         'invoice_id' => $invoiceId,
@@ -957,14 +1003,16 @@ function pb_api_checkout_verify(): void {
     ]);
 }
 
-function pb_checkout_return_link(string $url, string $token): string {
+function pb_checkout_return_link(string $url, string $token, string $status = 'success', string $orderId = ''): string {
     if ($url === '') return '';
     $parts = parse_url($url);
     if (!is_array($parts) || empty($parts['scheme']) || empty($parts['host'])) return '';
     $query = [];
     if (!empty($parts['query'])) parse_str((string)$parts['query'], $query);
     $query['payment_session'] = $token;
-    $query['payment_status'] = 'success';
+    $query['pp_id'] = $token;
+    $query['payment_status'] = in_array($status, ['success', 'cancelled'], true) ? $status : 'success';
+    if ($orderId !== '') $query['order_id'] = $orderId;
     $base = $parts['scheme'] . '://' . $parts['host'];
     if (isset($parts['port'])) $base .= ':' . (int)$parts['port'];
     $base .= $parts['path'] ?? '/';
@@ -982,6 +1030,11 @@ function pb_checkout_page(string $token): void {
     $error = '';
     if (!$session) { http_response_code(404); $error = 'This payment link is invalid or no longer available.'; }
     elseif ($session) {
+        $expectedSlug = strtolower(trim((string)($session['record']['checkout_profile_slug'] ?? ($session['record']['page_snapshot']['profile_slug'] ?? ''))));
+        $requestedSlug = strtolower(trim((string)($GLOBALS['PB_CHECKOUT_REQUEST_SLUG'] ?? '')));
+        if ($requestedSlug !== '' && ($expectedSlug === '' || !hash_equals($expectedSlug, $requestedSlug))) { http_response_code(404); $session = []; $error = 'This checkout page is not available.'; }
+    }
+    if ($session) {
         $session = pb_checkout_reconcile_session($session);
         $session = pb_checkout_refresh_expiry($session);
         $session = pb_checkout_recover_stale_session($session);
@@ -993,7 +1046,9 @@ function pb_checkout_page(string $token): void {
     $options = is_array($record['available_options'] ?? null) ? $record['available_options'] : [];
     $status = strtolower((string)($record['status'] ?? 'open'));
     $amount = (float)($record['amount'] ?? 0);
-    $returnLink = pb_checkout_return_link((string)($record['return_url'] ?? ''), $token);
+    $orderId = (string)($record['order_id'] ?? $record['invoice_id'] ?? '');
+    $returnLink = pb_checkout_return_link((string)($record['return_url'] ?? ''), $token, 'success', $orderId);
+    $cancelLink = pb_checkout_return_link((string)($record['cancel_url'] ?? ''), $token, 'cancelled', $orderId);
     $verifyNumber = false;
     $externalUserId = trim((string)($record['external_user_id'] ?? ''));
     $customerName = trim((string)($record['customer_name'] ?? ''));
@@ -1093,6 +1148,8 @@ function pb_checkout_page(string $token): void {
 (function(){
   'use strict';
   var sessionId = <?=json_encode($token, JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
+  var cancelLink = <?=json_encode($cancelLink, JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
+  var returnLinkUrl = <?=json_encode($returnLink, JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
   var options = <?=$optionsJson?>;
   var initialStatus = <?=json_encode($status, JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
   var selected = null;
@@ -1104,6 +1161,7 @@ function pb_checkout_page(string $token): void {
   function showNotice(message, kind){
     notice.hidden = false; notice.className = 'sp-notice' + (kind ? ' '+kind : ''); notice.textContent = message;
   }
+  function returnToMerchant(){if(returnLinkUrl){setTimeout(function(){window.location.assign(returnLinkUrl);},1500);}}
   function setTab(id){
     document.querySelectorAll('.sp-mbtn,.sp-htab').forEach(function(el){el.classList.toggle('active',el.getAttribute('data-target')===id);});
     document.querySelectorAll('.sp-tab-content').forEach(function(el){el.classList.toggle('active',el.id===id);});
@@ -1138,7 +1196,7 @@ function pb_checkout_page(string $token): void {
   });}
   var copy=document.getElementById('copyNumber');if(copy)copy.addEventListener('click',function(){if(!selected||selected.id==='bangla_qr')return;var value=selected.number;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(value).then(function(){copy.textContent='Copied';setTimeout(function(){copy.textContent='Copy';},1200);}).catch(function(){showNotice('Copy was blocked by the browser. Please copy the number manually.','error');});}else{showNotice('Please copy the recipient number manually.','error');}});
   var cancelOverlay=document.getElementById('cancelModalOverlay');document.getElementById('openCancelModal').addEventListener('click',function(){cancelOverlay.classList.add('show');});document.getElementById('btnKeepPayment').addEventListener('click',function(){cancelOverlay.classList.remove('show');});
-  document.getElementById('btnConfirmCancel').addEventListener('click',function(){fetch('/api/checkout/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:sessionId})}).then(function(r){return r.json();}).then(function(data){cancelOverlay.classList.remove('show');if(data.ok){showNotice('This payment session has been cancelled.','error');verifyButton.disabled=true;document.getElementById('detailStatus').textContent='CANCELLED';}else showNotice(data.message||'Could not cancel this session.','error');}).catch(function(){showNotice('Network error while cancelling this payment.','error');});});
+  document.getElementById('btnConfirmCancel').addEventListener('click',function(){fetch('/api/checkout/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:sessionId})}).then(function(r){return r.json();}).then(function(data){cancelOverlay.classList.remove('show');if(data.ok){showNotice('This payment session has been cancelled.','error');verifyButton.disabled=true;document.getElementById('detailStatus').textContent='CANCELLED';if(cancelLink){window.location.assign(cancelLink);}}else showNotice(data.message||'Could not cancel this session.','error');}).catch(function(){showNotice('Network error while cancelling this payment.','error');});});
   document.getElementById('btnCancelRedirect').addEventListener('click',function(){overlay.classList.remove('active');});
   if(verifyButton){verifyButton.addEventListener('click',function(){
     if(!selected){showNotice('Choose a payment account first.','error');return;}
@@ -1159,6 +1217,7 @@ function pb_checkout_page(string $token): void {
           showNotice('Payment verified successfully. Your payment is confirmed.','success');
           document.getElementById('detailStatus').textContent='PAID';verifyButton.textContent='Payment Verified';verifyButton.disabled=true;
           var ret=document.getElementById('returnLink');if(ret){ret.hidden=false;ret.style.display='block';ret.style.textAlign='center';ret.style.margin='0 15px 12px';ret.style.color='#be123c';ret.style.fontWeight='800';}
+          returnToMerchant();
         }else{
           var msg=data.message||'Payment could not be verified.';
           if(data.result==='not_found')msg='Transaction not found yet. Confirm the TxnID and try again after the SMS sync reaches the server.';
@@ -1168,7 +1227,7 @@ function pb_checkout_page(string $token): void {
         }
       }).catch(function(){overlay.classList.remove('active');showNotice('Network or server error. Please try again.','error');verifyButton.disabled=false;});
   });}
-  if(initialStatus==='paid'){verifyButton.textContent='Payment Verified';verifyButton.disabled=true;var ret=document.getElementById('returnLink');if(ret){ret.hidden=false;ret.style.display='block';ret.style.textAlign='center';ret.style.margin='0 15px 12px';ret.style.color='#be123c';ret.style.fontWeight='800';}}
+  if(initialStatus==='paid'){verifyButton.textContent='Payment Verified';verifyButton.disabled=true;var ret=document.getElementById('returnLink');if(ret){ret.hidden=false;ret.style.display='block';ret.style.textAlign='center';ret.style.margin='0 15px 12px';ret.style.color='#be123c';ret.style.fontWeight='800';}returnToMerchant();}
   if(initialStatus!=='open')verifyButton.disabled=true;
 })();
 </script>

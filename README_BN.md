@@ -1,11 +1,44 @@
-# Payment Gateway Backend 4.5.5
+# Payment Gateway Backend 4.8.1
 
-PHP 8.3 + Apache + Firebase Realtime Database backend. Internal Docker port: 10000.
+PHP 8.3 + Apache + Firebase Realtime Database backend for the Android bKash/Nagad/Rocket SMS collector, PBV verification, multi-merchant hosted checkout pages, first-party Geteway APIs and signed merchant webhooks.
 
-Required Altare variables: `PB_FIREBASE_DATABASE_URL`, `PB_FIREBASE_SERVICE_ACCOUNT_JSON`, `PB_KEY_PEPPER`, `ADMIN_USERNAME`, `ADMIN_PASSWORD`. Recommended: `PB_PUBLIC_BASE_URL`.
+## Runtime Files
 
-Admin login requires both username and password. `/api/health` returns `backend_version` and `external_url`.
+- `index.php`: API router, Admin panel, checkout-page management, key management and monitoring.
+- `checkout.php`: hosted checkout rendering, per-page settings snapshots, merchant order idempotency and SMS/TxnID verification.
+- `geteway.php`: first-party `/api/geteway/*` merchant API.
+- `merchant_webhooks.php`: signed webhook delivery and retry outbox.
+- `transaction_claim.php`: atomic TxnID claim and duplicate protection.
+- `rate_limit.php`: per-key token-bucket rate limiting.
+- `Firebase_LOCKED_RULES.json`: database query indexes and locked access rules.
 
-## Firebase Realtime Database query indexes
+## Multi-Website Checkout
 
-Admin-এ Firebase HTTP 400 query error এলে response-এর path ও Firebase error detail দেখুন। `Index not defined` / `orderBy` error হলে এই repository-র `Firebase_LOCKED_RULES.json`-এর `.indexOn` entries আপনার Firebase Console → Realtime Database → Rules-এ merge করে Publish করুন। সম্পূর্ণ existing rules অন্ধভাবে replace করবেন না; নিজের `.read` / `.write` policy অক্ষত রেখে প্রয়োজনীয় index যোগ করুন। প্রয়োজনীয় indexes: `payment_transactions.created_at`, `payment_transactions.received_at_ms`, `sms_messages.created_at`, `sms_messages.received_at_ms`, `duplicate_events.created_at`, `checkout_sessions.created_at`, `checkout_webhooks.created_at`, `checkout_webhooks.status`, `system_logs.created_at`।
+Create multiple Checkout Pages in Admin → Checkout Pages. Each page has its own slug, brand, logo, allowed domains, bKash/Nagad/Rocket methods, Personal/Agent receiving numbers, collector SIM details, sender allowlist and instructions. Bind one PBM key per website/page from Admin → API & Keys. Pages can be disabled or edited independently. New sessions use the latest settings; existing sessions retain their original snapshot until expiry.
+
+## Merchant API
+
+- `POST /api/geteway/create-payment`
+- `POST /api/geteway/verify-payment`
+- `GET /api/geteway/status?pp_id=...`
+- `POST /api/geteway/transaction-status` (v1 invoice lookup)
+- `POST /api/geteway/v2/transaction-status` (v2 TxnID lookup)
+- `POST /api/geteway/cancel-payment`
+- `POST /api/geteway/refund-payment` (manual refund request)
+- `GET /api/geteway/checkout/redirect?pp_id=...`
+- `GET /checkout/{slug}/{pp_id}`
+
+The merchant system redirects to `checkout_url`. Payment completion is confirmed from the existing Firebase SMS transaction match; browser return alone is not proof of payment. Webhooks use HMAC SHA-256 signatures and a retryable Firebase outbox.
+
+## Supported Payment Methods
+
+Only methods enabled in the assigned page are shown: bKash, Nagad, Rocket Personal/Agent and optional static Bangla QR. Card acquiring, EMI and automatic MFS payout are not part of this release. Refund requests are recorded for Admin processing.
+
+## Tests
+
+Run `php -l` on all runtime/test PHP files, then run the included SMS parser, rate limit, Admin security/session, Geteway, TxnID claim, checkout number, checkout profile and platform regression tests.
+
+
+## Developer tools
+
+`Geteway_Postman_Collection.json` Postman-এ Import করে health, create, verify, status v1/v2, cancel, refund ও checkout route পরীক্ষা করুন। বাস্তব PBM key শুধু Postman local/current variable-এ রাখুন; collection export করে secret প্রকাশ করবেন না.

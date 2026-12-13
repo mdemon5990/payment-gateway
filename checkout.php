@@ -108,16 +108,45 @@ function pb_checkout_settings(string $profileId = ''): array {
 }
 
 function pb_checkout_sender_method(string $sender): string {
+    static $senderMap = null;
     $sender = u_lower(trim($sender));
     if ($sender === '') return '';
-    try { $settings = pb_checkout_settings(); }
-    catch (Throwable $ignored) { $settings = pb_checkout_defaults(); }
-    foreach (['bkash', 'nagad', 'rocket'] as $method) {
-        foreach (($settings['sms_sender_allowlist'][$method] ?? []) as $allowed) {
-            if (hash_equals((string)$allowed, $sender)) return $method;
-        }
+    if ($senderMap === null) {
+        $senderMap = [];
+        $addSettings = static function (array $settings) use (&$senderMap): void {
+            $defaults = pb_checkout_defaults();
+            $savedAllow = is_array($settings['sms_sender_allowlist'] ?? null) ? $settings['sms_sender_allowlist'] : [];
+            foreach (['bkash', 'nagad', 'rocket'] as $method) {
+                $rawList = $savedAllow[$method] ?? $defaults['sms_sender_allowlist'][$method];
+                if (is_string($rawList)) $rawList = explode(',', $rawList);
+                if (!is_array($rawList)) continue;
+                foreach ($rawList as $value) {
+                    $id = u_lower(trim((string)$value));
+                    if ($id === '' || !preg_match('/^[\p{L}0-9._-]{2,40}$/u', $id)) continue;
+                    $senderMap[$id][$method] = true;
+                }
+            }
+        };
+
+        try {
+            $legacy = fb_get('settings/hosted_checkout');
+            if (is_array($legacy)) $addSettings($legacy);
+        } catch (Throwable $ignored) {}
+
+        try {
+            $profiles = fb_get('checkout_profiles');
+            if (is_array($profiles)) {
+                foreach ($profiles as $profile) {
+                    if (!is_array($profile) || empty($profile['enabled'])) continue;
+                    $settings = is_array($profile['settings'] ?? null) ? $profile['settings'] : [];
+                    if (empty($settings['enabled'])) continue;
+                    $addSettings($settings);
+                }
+            }
+        } catch (Throwable $ignored) {}
     }
-    return '';
+    $matches = array_keys($senderMap[$sender] ?? []);
+    return count($matches) === 1 ? (string)$matches[0] : '';
 }
 
 function pb_gateway_normalize_sms_digits(string $value): string {
@@ -577,8 +606,20 @@ function pb_checkout_payment_url(string $baseUrl, array $session, string $token)
     return $baseUrl . '/pay/' . $token;
 }
 
+function pb_checkout_merchant_order_index_path(string $keyHash, string $orderId, string $profileId = '', bool $pageScoped = false): string {
+    $keyHash = strtolower(trim($keyHash));
+    if (!preg_match('/^[a-f0-9]{64}$/', $keyHash)) throw new InvalidArgumentException('Invalid Merchant API key hash for order index.');
+    $path = 'merchant_orders/' . $keyHash . '/';
+    if ($pageScoped) {
+        $profileId = strtolower(trim($profileId));
+        if (!preg_match('/^[a-z0-9_-]{8,48}$/', $profileId)) throw new InvalidArgumentException('Invalid Checkout Page scope for order index.');
+        $path .= $profileId . '/';
+    }
+    return $path . hash('sha256', strtoupper(trim($orderId)));
+}
+
 function pb_checkout_create_session_record(array $body, array $key, string $source = 'merchant_api'): array {
-    $profileBundle = function_exists('geteway_profile_for_key') ? geteway_profile_for_key($key) : ['id'=>'','slug'=>'','name'=>'','settings'=>pb_checkout_settings(),'allowed_domains'=>[]];
+    $profileBundle = function_exists('geteway_profile_for_key') ? geteway_profile_for_key($key, $body) : ['id'=>'','slug'=>'','name'=>'','settings'=>pb_checkout_settings(),'allowed_domains'=>[]];
     $settings = $profileBundle['settings'];
     if (empty($settings['enabled'])) throw new RuntimeException('Hosted Checkout is disabled by administrator.');
     if (empty($key['record']['active']) || empty($key['record']['merchant_api_enabled'])) {
@@ -688,7 +729,11 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
     $sessionPath = pb_checkout_session_path($tokenHash);
     if (!fb_create_only($sessionPath, $session)) throw new RuntimeException('Could not create checkout session. Retry safely.');
     
-    $merchantOrderPath = 'merchant_orders/' . (string)$key['hash'] . '/' . hash('sha256', strtoupper($invoiceId));
+    $assignedProfileIds = is_array($key['record']['checkout_profile_ids'] ?? null) ? array_values(array_unique(array_map('strval', $key['record']['checkout_profile_ids']))) : [];
+    if (!$assignedProfileIds && !empty($key['record']['checkout_profile_id'])) $assignedProfileIds = [(string)$key['record']['checkout_profile_id']];
+    $hasModernPageAssignments = is_array($key['record']['checkout_profile_ids'] ?? null) && count($assignedProfileIds) > 0;
+    $pageScopedOrder = $hasModernPageAssignments && (string)($profileBundle['id'] ?? '') !== '';
+    $merchantOrderPath = pb_checkout_merchant_order_index_path((string)$key['hash'], $invoiceId, (string)($profileBundle['id'] ?? ''), $pageScopedOrder);
     $tokenCipher = function_exists('encrypt_admin_key') ? encrypt_admin_key($token) : [];
     $orderIndex = [
         'order_id' => $invoiceId, 'session_hash' => $tokenHash,

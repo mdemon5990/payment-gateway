@@ -1,42 +1,95 @@
 <?php
 
 
-function geteway_profile_for_key(array $key): array {
+function geteway_profile_for_key(array $key, array $requestBody = [], bool $requireEnabled = true): array {
     $keyRecord = is_array($key['record'] ?? null) ? $key['record'] : [];
-    $profileId = trim((string)($keyRecord['checkout_profile_id'] ?? ''));
-    if ($profileId === '') return ['id'=>'','slug'=>'','name'=>'','allowed_domains'=>[],'settings'=>pb_checkout_settings(),'legacy'=>true];
-    if (!preg_match('/^[a-z0-9_-]{8,48}$/', $profileId)) throw new InvalidArgumentException('Merchant API key has an invalid checkout page binding.');
-    $profile = fb_get('checkout_profiles/' . $profileId);
-    if (!is_array($profile) || !$profile) throw new InvalidArgumentException('The checkout page assigned to this Merchant API key no longer exists.');
-    if (empty($profile['enabled'])) throw new DomainException('This checkout page is currently disabled by Admin.');
-    $settings = pb_checkout_settings($profileId);
-    if (empty($settings['enabled'])) throw new DomainException('Hosted checkout is disabled for this page.');
+    $allowedIds = [];
+    $rawIds = $keyRecord['checkout_profile_ids'] ?? [];
+    if (is_array($rawIds)) {
+        foreach ($rawIds as $rawId) {
+            $id = strtolower(trim((string)$rawId));
+            if ($id === '') continue;
+            if (!preg_match('/^[a-z0-9_-]{8,48}$/', $id)) throw new InvalidArgumentException('Merchant API key has an invalid checkout page assignment.');
+            $allowedIds[$id] = $id;
+        }
+    }
+    $legacyId = strtolower(trim((string)($keyRecord['checkout_profile_id'] ?? '')));
+    if (!$allowedIds && $legacyId !== '') {
+        if (!preg_match('/^[a-z0-9_-]{8,48}$/', $legacyId)) throw new InvalidArgumentException('Merchant API key has an invalid checkout page binding.');
+        $allowedIds[$legacyId] = $legacyId;
+    }
+
+    $selector = trim((string)($requestBody['checkout_page'] ?? ($requestBody['checkout_slug'] ?? ($requestBody['checkout_profile_id'] ?? ''))));
+    if (!$allowedIds) {
+        if ($selector !== '') throw new InvalidArgumentException('This Merchant API key has no Checkout Pages assigned. Assign a page in Admin → API & Keys.');
+        return ['id'=>'','slug'=>'','name'=>'','allowed_domains'=>[],'settings'=>pb_checkout_settings(),'legacy'=>true,'assigned_profile_ids'=>[]];
+    }
+
+    if ($selector === '' && count($allowedIds) > 1) {
+        throw new InvalidArgumentException('checkout_page is required because this Merchant API key is assigned to multiple Checkout Pages. Send the page slug, for example "main-store".');
+    }
+
+    $selectedId = '';
+    if ($selector === '') {
+        $selectedId = (string)reset($allowedIds);
+    } else {
+        if (!preg_match('/^[a-z0-9][a-z0-9_-]{1,47}$/', strtolower($selector))) throw new InvalidArgumentException('checkout_page must be a valid page slug or assigned profile ID.');
+        $selector = strtolower($selector);
+        foreach ($allowedIds as $allowedId) {
+            if ($selector === $allowedId) { $selectedId = $allowedId; break; }
+            $candidate = fb_get('checkout_profiles/' . $allowedId);
+            if (is_array($candidate) && strtolower((string)($candidate['slug'] ?? '')) === $selector) { $selectedId = $allowedId; break; }
+        }
+        if ($selectedId === '') throw new InvalidArgumentException('The requested checkout_page is not assigned to this Merchant API key.');
+    }
+
+    $profile = fb_get('checkout_profiles/' . $selectedId);
+    if (!is_array($profile) || !$profile) throw new InvalidArgumentException('The selected checkout page no longer exists.');
+    if ($requireEnabled && empty($profile['enabled'])) throw new DomainException('This checkout page is currently disabled by Admin.');
+    $settings = pb_checkout_settings($selectedId);
+    if ($requireEnabled && empty($settings['enabled'])) throw new DomainException('Hosted checkout is disabled for this page.');
     $domains = [];
     foreach (($profile['allowed_domains'] ?? []) as $domain) {
         $domain = strtolower(rtrim(trim((string)$domain), '.'));
         if ($domain !== '' && preg_match('/^(?=.{1,253}$)(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)(?:\.(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?))+$/', $domain)) $domains[$domain] = $domain;
     }
     return [
-        'id'=>$profileId,
+        'id'=>$selectedId,
         'slug'=>(string)($profile['slug'] ?? ''),
         'name'=>(string)($profile['name'] ?? $settings['brand_name'] ?? ''),
         'allowed_domains'=>array_values($domains),
         'settings'=>$settings,
-        'legacy'=>false
+        'legacy'=>false,
+        'assigned_profile_ids'=>array_values($allowedIds)
     ];
 }
 
-function geteway_find_session_by_order(array $key, string $orderId): array {
+function geteway_find_session_by_order(array $key, string $orderId, array $requestBody = []): array {
     $keyHash = strtolower((string)($key['hash'] ?? ''));
     if (!preg_match('/^[a-f0-9]{64}$/', $keyHash) || $orderId === '') return [];
-    $index = fb_get('merchant_orders/' . $keyHash . '/' . hash('sha256', strtoupper($orderId)));
+    $profile = geteway_profile_for_key($key, $requestBody, false);
+    $keyRecord = is_array($key['record'] ?? null) ? $key['record'] : [];
+    $assignedIds = is_array($keyRecord['checkout_profile_ids'] ?? null) ? array_values(array_unique(array_map('strval', $keyRecord['checkout_profile_ids']))) : [];
+    if (!$assignedIds && !empty($keyRecord['checkout_profile_id'])) $assignedIds = [(string)$keyRecord['checkout_profile_id']];
+    $hasModernPageAssignments = is_array($keyRecord['checkout_profile_ids'] ?? null) && count($assignedIds) > 0;
+    $pageScoped = $hasModernPageAssignments && (string)($profile['id'] ?? '') !== '';
+    $orderPath = function_exists('pb_checkout_merchant_order_index_path')
+        ? pb_checkout_merchant_order_index_path($keyHash, $orderId, (string)($profile['id'] ?? ''), $pageScoped)
+        : ('merchant_orders/' . $keyHash . '/' . hash('sha256', strtoupper($orderId)));
+    $index = fb_get($orderPath);
+    if ((!is_array($index) || empty($index['session_hash'])) && $pageScoped) {
+        $legacyIndex = fb_get('merchant_orders/' . $keyHash . '/' . hash('sha256', strtoupper($orderId)));
+        if (is_array($legacyIndex) && (string)($legacyIndex['checkout_profile_id'] ?? '') === (string)$profile['id']) $index = $legacyIndex;
+    }
     if (!is_array($index) || empty($index['session_hash'])) return [];
+    if ($pageScoped && (string)($index['checkout_profile_id'] ?? '') !== (string)$profile['id']) return [];
     $sessionHash = strtolower((string)$index['session_hash']);
     if (!preg_match('/^[a-f0-9]{64}$/', $sessionHash)) return [];
     $session = pb_checkout_get_session_by_hash($sessionHash);
     if (!$session) return [];
     $owner = (string)($session['record']['merchant_key_hash'] ?? '');
     if ($owner === '' || !hash_equals($keyHash, $owner)) return [];
+    if ($pageScoped && (string)($session['record']['checkout_profile_id'] ?? '') !== (string)$profile['id']) return [];
     return $session;
 }
 
@@ -75,7 +128,7 @@ function geteway_api_transaction_status_v1(): void {
     $key = geteway_merchant_key($body, 'transaction-status-v1');
     $orderId = trim((string)($body['invoice_number'] ?? ($body['order_id'] ?? '')));
     if ($orderId === '' || strlen($orderId) > 100) pb_checkout_json(422, ['status_code'=>'422','status'=>'failed','message'=>'invoice_number is required.']);
-    $session = geteway_find_session_by_order($key, $orderId);
+    $session = geteway_find_session_by_order($key, $orderId, $body);
     if (!$session) pb_checkout_json(200, ['status_code'=>'2001','status'=>'failed','message'=>'Transaction not found.']);
     $session = pb_checkout_reconcile_session($session);
     $session = pb_checkout_refresh_expiry($session);
@@ -114,6 +167,55 @@ function geteway_refund_path(string $ppId): string {
     return 'geteway_refunds/' . hash('sha256', $ppId);
 }
 
+function geteway_merchant_history_scope(string $profileId): string {
+    $profileId = strtolower(trim($profileId));
+    if ($profileId === '') return 'legacy';
+    if (!preg_match('/^[a-z0-9_-]{8,48}$/', $profileId)) throw new InvalidArgumentException('Invalid Checkout Page history scope.');
+    return $profileId;
+}
+
+function geteway_merchant_history_path(string $keyHash, string $profileId = ''): string {
+    $keyHash = strtolower(trim($keyHash));
+    if (!preg_match('/^[a-f0-9]{64}$/', $keyHash)) throw new InvalidArgumentException('Invalid Merchant API key for transaction history.');
+    return 'merchant_payment_history/' . $keyHash . '/' . geteway_merchant_history_scope($profileId);
+}
+
+function geteway_merchant_history_entry_key(int $createdAt, string $ppId): string {
+    if (!preg_match('/^[a-f0-9]{64}$/', $ppId)) throw new InvalidArgumentException('Invalid payment reference for transaction history.');
+    return sprintf('%010d', max(0, $createdAt)) . '_' . hash('sha256', $ppId);
+}
+
+function geteway_write_merchant_history(array $record, string $ppId): void {
+    $keyHash = strtolower((string)($record['merchant_key_hash'] ?? ''));
+    $profileId = (string)($record['checkout_profile_id'] ?? '');
+    $createdAt = (int)($record['created_at'] ?? time());
+    $historyPath = geteway_merchant_history_path($keyHash, $profileId) . '/' . geteway_merchant_history_entry_key($createdAt, $ppId);
+    $historyRecord = [
+        'merchant_key_hash' => $keyHash,
+        'checkout_profile_id' => $profileId,
+        'checkout_page' => (string)($record['checkout_profile_slug'] ?? ''),
+        'order_id' => (string)($record['order_id'] ?? $record['invoice_id'] ?? ''),
+        'user_id' => (string)($record['user_id'] ?? $record['external_user_id'] ?? ''),
+        'amount' => (float)($record['amount'] ?? 0),
+        'currency' => (string)($record['currency'] ?? 'BDT'),
+        'status' => (string)($record['status'] ?? 'pending'),
+        'payment_status' => (string)($record['payment_status'] ?? 'open'),
+        'payment_method' => (string)($record['verified_method'] ?? ''),
+        'transaction_id' => (string)($record['verified_txn_id'] ?? ''),
+        'created_at' => $createdAt,
+        'updated_at' => (int)($record['updated_at'] ?? time()),
+        'paid_at' => (int)($record['verified_at'] ?? 0),
+        'refund_status' => (string)($record['refund_status'] ?? '')
+    ];
+    if (!fb_create_only($historyPath, $historyRecord)) {
+        $existing = fb_get($historyPath);
+        if (!is_array($existing) || !hash_equals($keyHash, (string)($existing['merchant_key_hash'] ?? ''))) {
+            throw new RuntimeException('Transaction history index ownership check failed.');
+        }
+        fb_write('PATCH', $historyPath, $historyRecord);
+    }
+}
+
 function geteway_order_id(array $body): string {
     $metadata = is_array($body['metadata'] ?? null) ? $body['metadata'] : [];
     $value = $body['order_id'] ?? ($body['invoice_id'] ?? ($metadata['order_id'] ?? ''));
@@ -124,10 +226,10 @@ function geteway_normalize_create_body(array $body): array {
     $customer = is_array($body['customer'] ?? null) ? $body['customer'] : [];
     $orderId = geteway_order_id($body);
     $nameValue = $body['customer_name'] ?? ($body['full_name'] ?? ($customer['name'] ?? 'Customer'));
-    $userValue = $body['user_id'] ?? ($body['external_user_id'] ?? $orderId);
+    $userValue = $body['user_id'] ?? ($body['external_user_id'] ?? '');
     $body['order_id'] = $orderId;
     $body['customer_name'] = is_scalar($nameValue) ? trim((string)$nameValue) : 'Customer';
-    $body['user_id'] = is_scalar($userValue) ? trim((string)$userValue) : $orderId;
+    $body['user_id'] = is_scalar($userValue) ? trim((string)$userValue) : '';
     $body['customer_email'] = is_scalar($body['customer_email'] ?? ($body['email_address'] ?? ($customer['email'] ?? ''))) ? trim((string)($body['customer_email'] ?? ($body['email_address'] ?? ($customer['email'] ?? '')))) : '';
     $body['customer_mobile'] = is_scalar($body['customer_mobile'] ?? ($body['mobile_number'] ?? ($customer['mobile'] ?? ''))) ? trim((string)($body['customer_mobile'] ?? ($body['mobile_number'] ?? ($customer['mobile'] ?? '')))) : '';
     if (!is_array($body['metadata'] ?? null)) $body['metadata'] = [];
@@ -184,9 +286,13 @@ function geteway_sync_payment_index(array $session): void {
         'verified_method' => (string)($record['verified_method'] ?? ''),
         'verified_txn_id' => (string)($record['verified_txn_id'] ?? ''),
         'verified_at' => (int)($record['verified_at'] ?? 0),
+        'checkout_profile_id' => (string)($record['checkout_profile_id'] ?? ($current['checkout_profile_id'] ?? '')),
+        'checkout_profile_slug' => (string)($record['checkout_profile_slug'] ?? ($current['checkout_profile_slug'] ?? '')),
         'updated_at' => time()
     ];
     fb_write('PATCH', $path, $patch);
+    try { geteway_write_merchant_history(array_merge($current, $record, $patch), $ppId); }
+    catch (Throwable $historyError) { error_log('[GETEWAY_HISTORY] ' . get_class($historyError) . ': ' . substr($historyError->getMessage(), 0, 200)); }
     $txnId = strtoupper(trim((string)($record['verified_txn_id'] ?? '')));
     if ($txnId !== '' && preg_match('/^[A-Z0-9_-]{4,100}$/', $txnId) && strtolower((string)($record['status'] ?? '')) === 'paid') {
         $indexRecord = [
@@ -270,7 +376,7 @@ function geteway_api_test_request(): void {
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') pb_checkout_json(405, ['status'=>false,'message'=>'POST required.']);
     $body = geteway_normalize_create_body(request_json());
     $key = geteway_merchant_key($body, 'test-request');
-    $profile = geteway_profile_for_key($key);
+    $profile = geteway_profile_for_key($key, $body);
     $result = geteway_validate_test_request($body, $key, $profile);
     pb_checkout_json(!empty($result['ok']) ? 200 : 422, [
         'status'=>!empty($result['ok']),
@@ -320,6 +426,8 @@ function geteway_api_create_payment(): void {
         'customer_name' => (string)($body['customer_name'] ?? ''),
         'customer_email' => $email,
         'customer_mobile' => $mobile,
+        'checkout_profile_id' => (string)($session['checkout_profile_id'] ?? ''),
+        'checkout_profile_slug' => (string)($session['checkout_profile_slug'] ?? ''),
         'created_at' => (int)($session['created_at'] ?? time()),
         'updated_at' => time()
     ];
@@ -329,6 +437,13 @@ function geteway_api_create_payment(): void {
         if (!is_array($existing) || !hash_equals((string)($existing['merchant_key_hash'] ?? ''), (string)$key['hash'])) {
             pb_checkout_json(503, ['status' => false, 'message' => 'Payment record could not be secured in Firebase.']);
         }
+        $paymentRecord = array_merge($existing, $paymentRecord);
+    }
+    try {
+        geteway_write_merchant_history($paymentRecord, $ppId);
+    } catch (Throwable $historyError) {
+        pb_admin_log('error', 'geteway_history_index_write_failed', get_class($historyError) . ': ' . $historyError->getMessage());
+        pb_checkout_json(503, ['status'=>false,'message'=>'Payment was created but its merchant history index is not ready. Retry the same order_id safely.']);
     }
     $statusCode = !empty($created['reused_existing']) ? 200 : 201;
     pb_checkout_json($statusCode, [
@@ -367,6 +482,70 @@ function geteway_payment_result(array $session): array {
         'expires_at' => (int)($record['expires_at'] ?? 0),
         'paid_at' => (int)($record['verified_at'] ?? 0)
     ];
+}
+
+function geteway_api_transaction_history(): void {
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') pb_checkout_json(405, ['status'=>false,'message'=>'GET required.']);
+    $key = geteway_merchant_key($_GET, 'transaction-history');
+    try {
+        $profile = geteway_profile_for_key($key, $_GET, false);
+    } catch (InvalidArgumentException $e) {
+        pb_checkout_json(422, ['status'=>false,'message'=>$e->getMessage()]);
+    }
+    $profileId = (string)($profile['id'] ?? '');
+    $limit = filter_var($_GET['limit'] ?? 50, FILTER_VALIDATE_INT);
+    if ($limit === false || $limit < 1 || $limit > 100) pb_checkout_json(422, ['status'=>false,'message'=>'limit must be an integer between 1 and 100.']);
+    $before = trim((string)($_GET['before'] ?? ''));
+    if ($before !== '' && !preg_match('/^[0-9]{10}_[a-f0-9]{64}$/', $before)) pb_checkout_json(422, ['status'=>false,'message'=>'before cursor is invalid.']);
+    $query = ['orderBy'=>'"$key"', 'limitToLast'=>(string)($limit + 2)];
+    if ($before !== '') $query['endAt'] = '"' . $before . '"';
+    try {
+        $rows = fb_query(geteway_merchant_history_path((string)$key['hash'], $profileId), $query);
+    } catch (Throwable $e) {
+        pb_admin_log('error', 'geteway_history_query_failed', get_class($e) . ': ' . $e->getMessage());
+        pb_checkout_json(503, ['status'=>false,'message'=>'Transaction history is temporarily unavailable.']);
+    }
+    $ordered = [];
+    foreach ($rows as $entryKey=>$row) {
+        $entryKey = (string)$entryKey;
+        if (!is_array($row) || !preg_match('/^[0-9]{10}_[a-f0-9]{64}$/', $entryKey)) continue;
+        if ($before !== '' && strcmp($entryKey, $before) >= 0) continue;
+        if (!hash_equals((string)$key['hash'], (string)($row['merchant_key_hash'] ?? ''))) continue;
+        if ($profileId !== '' && (string)($row['checkout_profile_id'] ?? '') !== $profileId) continue;
+        $ordered[$entryKey] = $row;
+    }
+    krsort($ordered, SORT_STRING);
+    $hasMore = count($ordered) > $limit;
+    $visible = array_slice($ordered, 0, $limit, true);
+    $items = [];
+    foreach ($visible as $entryKey=>$row) {
+        $items[] = [
+            'order_id'=>(string)($row['order_id'] ?? ''),
+            'user_id'=>(string)($row['user_id'] ?? ''),
+            'checkout_page'=>(string)($row['checkout_page'] ?? ''),
+            'amount'=>(float)($row['amount'] ?? 0),
+            'currency'=>(string)($row['currency'] ?? 'BDT'),
+            'status'=>(string)($row['status'] ?? 'unknown'),
+            'payment_status'=>(string)($row['payment_status'] ?? 'unknown'),
+            'payment_method'=>(string)($row['payment_method'] ?? ''),
+            'transaction_id'=>(string)($row['transaction_id'] ?? ''),
+            'created_at'=>(int)($row['created_at'] ?? 0),
+            'updated_at'=>(int)($row['updated_at'] ?? 0),
+            'paid_at'=>(int)($row['paid_at'] ?? 0),
+            'refund_status'=>(string)($row['refund_status'] ?? '')
+        ];
+    }
+    $nextCursor = $hasMore && $visible ? (string)array_key_last($visible) : '';
+    pb_checkout_json(200, [
+        'status'=>true,
+        'message'=>'Merchant transaction history.',
+        'checkout_page'=>$profileId !== '' ? (string)($profile['slug'] ?? '') : 'legacy',
+        'count'=>count($items),
+        'limit'=>(int)$limit,
+        'has_more'=>$hasMore,
+        'next_cursor'=>$nextCursor,
+        'items'=>$items
+    ]);
 }
 
 function geteway_api_verify_payment(): void {
@@ -491,6 +670,7 @@ function geteway_handle_route(string $route, string $method): void {
     if ($route === 'api/geteway/create-payment') { geteway_api_create_payment(); return; }
     if ($route === 'api/geteway/verify-payment') { geteway_api_verify_payment(); return; }
     if ($route === 'api/geteway/status') { geteway_api_payment_status(); return; }
+    if ($route === 'api/geteway/transaction-history') { geteway_api_transaction_history(); return; }
     if ($route === 'api/geteway/transaction-status') { geteway_api_transaction_status_v1(); return; }
     if ($route === 'api/geteway/v2/transaction-status') { geteway_api_transaction_status_v2(); return; }
     if ($route === 'api/geteway/cancel-payment') { geteway_api_cancel_payment(); return; }

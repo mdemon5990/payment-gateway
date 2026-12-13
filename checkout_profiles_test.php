@@ -55,6 +55,48 @@ try { geteway_profile_for_key(['hash' => str_repeat('b', 64), 'record' => ['chec
 catch (DomainException $e) { $disabledRejected = true; }
 $assert($disabledRejected, 'disabled checkout page rejects new API payment creation');
 
+
+$thirdSettings = $settings;
+$thirdSettings['brand_name'] = 'Third Website';
+$thirdSettings['methods']['bkash']['accounts']['personal']['number'] = '01812345678';
+$GLOBALS['PB_PROFILE_TEST_DATA']['checkout_profiles']['shop-three-03'] = [
+    'id' => 'shop-three-03', 'name' => 'Third Website', 'slug' => 'third-site', 'enabled' => true,
+    'allowed_domains' => ['third.example.com'], 'settings' => $thirdSettings
+];
+$sharedKey = ['hash' => str_repeat('e', 64), 'record' => ['checkout_profile_ids' => ['shop-one-01', 'shop-three-03']]];
+$sharedOne = geteway_profile_for_key($sharedKey, ['checkout_page' => 'shop-one']);
+$sharedThree = geteway_profile_for_key($sharedKey, ['checkout_page' => 'third-site']);
+$assert($sharedOne['id'] === 'shop-one-01', 'one shared PBM key selects first assigned page by slug');
+$assert($sharedThree['id'] === 'shop-three-03', 'one shared PBM key selects second assigned page by slug');
+$assert($sharedThree['settings']['brand_name'] === 'Third Website', 'shared key loads the selected page branding');
+$assert($sharedThree['settings']['methods']['bkash']['accounts']['personal']['number'] === '01812345678', 'shared key loads the selected page receiving number');
+$orderPathA = pb_checkout_merchant_order_index_path(str_repeat('e', 64), 'TOPUP-1', 'shop-one-01', true);
+$orderPathB = pb_checkout_merchant_order_index_path(str_repeat('e', 64), 'TOPUP-1', 'shop-three-03', true);
+$legacyOrderPath = pb_checkout_merchant_order_index_path(str_repeat('e', 64), 'TOPUP-1');
+$assert($orderPathA !== $orderPathB, 'same order ID on separate Checkout Pages uses separate idempotency index paths');
+$assert($legacyOrderPath === 'merchant_orders/' . str_repeat('e', 64) . '/' . hash('sha256', 'TOPUP-1'), 'one-page and legacy order index path remains backward compatible');
+$singlePageModernKey = ['hash'=>str_repeat('f',64),'record'=>['checkout_profile_ids'=>['shop-one-01']]];
+$singlePageBundle = geteway_profile_for_key($singlePageModernKey);
+$assert($singlePageBundle['id'] === 'shop-one-01', 'modern one-page key resolves its assigned page');
+$singlePageModernPath = pb_checkout_merchant_order_index_path(str_repeat('f',64), 'TOPUP-1', 'shop-one-01', true);
+$assert($singlePageModernPath !== pb_checkout_merchant_order_index_path(str_repeat('f',64), 'TOPUP-1'), 'modern page assignments keep page-scoped order index even with one assigned page');
+$statusSelectorRequired = false;
+try { geteway_find_session_by_order($sharedKey, 'TOPUP-1'); } catch (InvalidArgumentException $e) { $statusSelectorRequired = strpos($e->getMessage(), 'checkout_page is required') !== false; }
+$assert($statusSelectorRequired, 'v1 invoice status lookup rejects ambiguous shared-key page selection');
+$assert(strpos((string)file_get_contents(__DIR__ . '/index.php'), 'catch (InvalidArgumentException $e)') !== false, 'API route maps invalid page selector to a client validation response');
+$missingSelectorRejected = false;
+try { geteway_profile_for_key($sharedKey); }
+catch (InvalidArgumentException $e) { $missingSelectorRejected = strpos($e->getMessage(), 'checkout_page is required') !== false; }
+$assert($missingSelectorRejected, 'shared key requires explicit checkout_page when multiple pages are assigned');
+$unassignedSelectorRejected = false;
+try { geteway_profile_for_key($sharedKey, ['checkout_page' => 'shop-two']); }
+catch (InvalidArgumentException $e) { $unassignedSelectorRejected = true; }
+$assert($unassignedSelectorRejected, 'shared key cannot select a page that is not assigned');
+$disabledWithSharedKeyRejected = false;
+try { geteway_profile_for_key($sharedKey, ['checkout_page' => 'shop-two']); }
+catch (InvalidArgumentException $e) { $disabledWithSharedKeyRejected = true; }
+$assert($disabledWithSharedKeyRejected, 'disabled or unassigned pages are not selectable through shared key');
+
 $legacy = geteway_profile_for_key(['hash' => str_repeat('c', 64), 'record' => []]);
 $assert(!empty($legacy['legacy']), 'unbound legacy key keeps global checkout compatibility');
 $assert(($legacy['settings']['brand_name'] ?? '') === 'Shop One', 'legacy settings fallback loaded');
@@ -80,6 +122,9 @@ $assert(strpos((string)$admin, 'create_checkout_page') !== false, 'Admin can cre
 $assert(strpos((string)$admin, 'update_checkout_page') !== false, 'Admin can update checkout pages');
 $assert(strpos((string)$admin, 'toggle_checkout_page') !== false, 'Admin can enable or disable checkout pages');
 $assert(strpos((string)$admin, 'bind_merchant_key_page') !== false, 'PBM key can be assigned to a checkout page');
+$assert(strpos((string)$admin, 'checkout_profile_ids[]') !== false, 'Admin supports assigning one PBM key to multiple pages');
+$assert(strpos((string)$admin, 'checkout_page') !== false, 'Admin documents the per-request Checkout Page selector');
+$assert(strpos((string)$routes, 'checkout_page is required') !== false, 'API rejects ambiguous selection when multiple pages are assigned');
 $assert(strpos((string)$admin, 'Checkout Pages') !== false, 'Admin has Checkout Pages management view');
 $assert(strpos((string)$routes, "api/geteway/transaction-status") !== false, 'v1 transaction-status route exists');
 $assert(strpos((string)$routes, "api/geteway/v2/transaction-status") !== false, 'v2 transaction-status route exists');

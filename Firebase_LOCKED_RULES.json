@@ -47,6 +47,7 @@
         "created_at",
         "status"
       ]
-    }
+    },
+    "merchant_payment_history": {}
   }
 }

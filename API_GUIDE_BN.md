@@ -1,4 +1,4 @@
-# Payment Gateway API Guide 4.8.3
+# Payment Gateway API Guide 4.8.5
 
 Base URL: `https://payment-gateway.go.altare.global`
 
@@ -20,7 +20,7 @@ Admin → Checkout Pages → Create a checkout page থেকে প্রতি
 - Collector SIM number, SMS sender ID, account instruction এবং display order
 - Optional static Bangla QR
 
-এরপর Admin → API & Keys থেকে PBM Merchant API Key তৈরি করে ওই Checkout Page select করুন। একই merchant key একটি page-এর configuration ব্যবহার করবে। আলাদা website-এর জন্য আলাদা PBM key ও Checkout Page ব্যবহার করুন।
+এরপর Admin → API & Keys থেকে একটি PBM Merchant API Key তৈরি করুন এবং এক বা একাধিক Checkout Page assign করুন। প্রতিটি website-এর জন্য আলাদা page থাকবে, কিন্তু সবগুলো একই PBM key ব্যবহার করতে পারবে। প্রতিটি API request-এ সংশ্লিষ্ট page slug `checkout_page` দিতে হবে।
 
 Page-এর customer URL format:
 
@@ -50,6 +50,10 @@ Authorization: Bearer PBM_YOUR_MERCHANT_KEY
 
 Compatibility-এর জন্য JSON body-এর `apikey` field-ও গ্রহণ করা হয়, তবে production integration-এ header ব্যবহার করুন। API key শুধু merchant server-side-এ থাকবে।
 
+## 2A. একই PBM Key দিয়ে একাধিক website
+
+একটি Merchant API key-তে Admin → API & Keys → Settings থেকে একাধিক Checkout Page select করে Save করুন। Website A request-এ `"checkout_page":"site-a"`, Website B request-এ `"checkout_page":"site-b"` পাঠাবে। `checkout_page` হলো Admin-এর Checkout Page URL slug; এটি secret নয়। PBM key শুধু server header-এ থাকবে। Key-তে assign না থাকা slug ব্যবহার করে অন্য page-এর number/logo/checkout config নেওয়া যাবে না। এক page assign থাকলে backward compatibility-এর জন্য selector optional; multiple page assign থাকলে required।
+
 ## 3. Create Payment / Hosted Checkout
 
 `POST /api/geteway/create-payment`
@@ -66,6 +70,7 @@ JSON body:
 
 ```json
 {
+  "checkout_page": "main-store",
   "order_id": "ORDER-1001",
   "user_id": "USER-1001",
   "amount": 450.00,
@@ -84,7 +89,7 @@ JSON body:
 }
 ```
 
-Required: `order_id`, `amount`, customer name, `user_id` (omitted `user_id` defaults to `order_id`). Currency is currently BDT only. `full_name`/`customer_name`, `email_address`/`customer_email`, and `mobile_number`/`customer_mobile` aliases are accepted. Email/mobile are optional; supplied Bangladesh mobile numbers are normalized and validated. `order_id` may also be provided as `metadata.order_id`.
+Required: `order_id`, `amount`, customer name এবং স্পষ্ট `user_id`। `user_id` কখনো `order_id` থেকে অনুমান করা হয় না। Merchant site-এর backend-এ লগইন করা user-এর ID নিজের session/database থেকে নিতে হবে। Currency is currently BDT only. `full_name`/`customer_name`, `email_address`/`customer_email`, and `mobile_number`/`customer_mobile` aliases are accepted. Email/mobile are optional; supplied Bangladesh mobile numbers are normalized and validated. `order_id` may also be provided as `metadata.order_id`.
 
 Merchant server must calculate the amount from its own trusted order/cart database. Never accept an amount supplied only by browser JavaScript. Do not reuse an order ID for a different amount, user, customer, page or callback configuration.
 
@@ -111,9 +116,17 @@ Successful response (`201`, or `200` when the same existing order is safely reus
 }
 ```
 
-Redirect the customer to `checkout_url`. The customer sees only the enabled methods/accounts belonging to the Checkout Page assigned to that PBM key. They submit the payment TxnID; the existing Android SMS collector and Firebase transaction matcher confirm the amount, method and TxnID before the session becomes paid.
+Redirect the customer to `checkout_url`. The customer sees only the enabled methods/accounts belonging to the `checkout_page` selected from the pages assigned to that PBM key. They submit the payment TxnID; the existing Android SMS collector and Firebase transaction matcher confirm the amount, method and TxnID before the session becomes paid.
 
 Create errors: `401/403` invalid or non-Merchant key; `409` disabled page or conflicting reuse of `order_id`; `422` invalid fields; `429` API key rate limit; `503` backend/Firebase/payment setup failure.
+
+## Add Money / Wallet top-up website flow
+
+তোমার PHP/HTML site-এ user login করে Add Money page খুলবে। HTML form শুধু amount পাঠাবে; PBM key কখনো HTML/JavaScript-এ যাবে না। Merchant PHP backend session থেকে authenticated user ID/name নেবে, amount-এর min/max/decimal/business rules validate করবে, নিজের database-এ unique pending order তৈরি করবে এবং তারপর Gateway-তে request পাঠাবে। `amount` user লিখেছে বলে সেটি নিজে trusted নয়—merchant backend-এ যাচাই ও persist করার পরই request payload-এ যাবে।
+
+Request body-তে অবশ্যই merchant-specific `checkout_page` slug, unique `order_id`, authenticated `user_id`, server-validated `amount`, `currency=BDT`, `full_name`, `return_url` ও `webhook_url` দিন। Gateway `checkout_url` ফেরত দিলে browser-কে সেখানে redirect করুন। User সেখানে bKash/Nagad/Rocket ও Personal/Agent বেছে payment করবে।
+
+Gateway থেকে HMAC-valid `payment.paid` webhook পেলে merchant server raw body signature verify করবে, PBM status endpoint দিয়ে order/amount/user/status re-check করবে, webhook delivery ID এবং local order ID unique constraint ব্যবহার করে wallet amount একবারই credit করবে। Return URL-এ browser ফিরে আসা payment proof নয়। Webhook miss হলে merchant server `GET /api/geteway/status?pp_id=...` দিয়ে reconcile করবে। `pending/open/verifying` অবস্থায় wallet credit নয়।
 
 ## 4. Verify Payment
 
@@ -136,10 +149,10 @@ Send `X-API-Key`. The PBM key can read only sessions created with that same key.
 `POST /api/geteway/transaction-status`
 
 ```json
-{"invoice_number":"ORDER-1001"}
+{"checkout_page":"main-store","invoice_number":"ORDER-1001"}
 ```
 
-`order_id` is accepted as an alias. Response uses a PayStation-style envelope:
+`order_id` is accepted as an alias. When the PBM key is assigned to multiple Checkout Pages, `checkout_page` is required here too; it must identify an assigned page. A single-page key may omit it. Response uses a PayStation-style envelope:
 
 ```json
 {
@@ -238,6 +251,7 @@ Verify signature and timestamp, validate invoice and amount, and process `X-PB-D
 $base = 'https://payment-gateway.go.altare.global';
 $key = getenv('PAYMENT_GATEWAY_PBM_KEY');
 $order = [
+    'checkout_page' => 'main-store',
     'order_id' => 'ORDER-1001',
     'user_id' => 'USER-1001',
     'amount' => 450.00,
@@ -306,7 +320,7 @@ The hosted page supports only methods enabled by Admin on the assigned Checkout 
 
 - `checkout_profiles/{profile_id}`: per-website page settings, slug, enabled state and allowed domains.
 - `checkout_sessions/{session_hash}`: canonical payment session, option snapshot and payment state.
-- `merchant_orders/{pbm_key_hash}/{order_hash}`: merchant-scoped idempotency index.
+- `merchant_orders/{pbm_key_hash}/{profile_id}/{order_hash}`: per-Checkout-Page idempotency index for keys using modern page assignments; older unassigned/single legacy keys retain the old index path.
 - `geteway_payments/{pp_id_hash}`: merchant payment status index.
 - `geteway_trx_index/{trx_hash}`: verified TxnID lookup for v2.
 - `geteway_refunds/{pp_id_hash}`: full refund request and Admin processing record.
@@ -327,6 +341,7 @@ Content-Type: application/json
 
 ```json
 {
+  "checkout_page": "main-store",
   "order_id": "ORDER-DRYRUN-001",
   "user_id": "USER-DRYRUN-001",
   "amount": 125.00,
@@ -348,3 +363,19 @@ A valid result returns `mode: "dry_run"`, `data.ok: true`, `would_create_payment
 ## Read-only API dry run
 
 `POST /api/geteway/test-request` requires the same active PBM key as Create Payment. It validates sample fields and assigned checkout page settings but never creates a checkout session or payment index. API-key authentication still updates the normal rate-limit counter. Use it before enabling real payment creation. See `AI_CHECKOUT_INTEGRATION_CONTEXT.md` for exact examples.
+
+
+## 17. Transaction History
+
+`GET /api/geteway/transaction-history?checkout_page=main-store&limit=50`
+
+Header: `X-API-Key: PBM_YOUR_MERCHANT_KEY`
+
+`checkout_page` হলো ওই key-তে assigned page-এর slug; একই key-তে একাধিক page থাকলে এটি বাধ্যতামূলক। `limit` 1–100, default 50। পরের page পেতে response-এর `next_cursor`-কে `before` query parameter হিসেবে পাঠান। History শুধু একই PBM key এবং নির্বাচিত Checkout Page-এর records ফেরত দেয়। Response item-এ `order_id`, `user_id`, amount, currency, status, payment method, TxnID এবং timestamps থাকে। এটি read-only history query; কোনো payment status পরিবর্তন করে না।
+
+```http
+GET /api/geteway/transaction-history?checkout_page=main-store&limit=50
+X-API-Key: PBM_YOUR_MERCHANT_KEY
+```
+
+Paid status-এর authoritative confirmation-এর জন্য `GET /api/geteway/status` বা signed `payment.paid` webhook যাচাই করুন; history list-কে real-time settlement proof হিসেবে ব্যবহার করবেন না।

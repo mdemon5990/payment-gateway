@@ -1,2 +1,2 @@
-Payment Gateway Backend 4.8.3
-Hosted multi-merchant checkout, Firebase transaction verification and customer-safe live checkout status.
+Payment Gateway Backend 4.8.5
+Merchant user identity enforcement, page-scoped SMS sender mapping and transaction history API.

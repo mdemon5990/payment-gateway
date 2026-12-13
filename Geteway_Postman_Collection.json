@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "Payment Gateway Geteway API v4.8.3",
-    "description": "First-party Firebase-backed hosted checkout. Includes a safe PBM-authenticated dry-run request; dry-run does not create a payment session or index (normal rate-limit counters may update). Keep all secrets in local/current values only.",
+    "name": "Payment Gateway Geteway API v4.8.5",
+    "description": "First-party Firebase-backed hosted checkout with multi-page PBM key selection using checkout_page. Includes a safe PBM-authenticated dry-run request; dry-run does not create a payment session or index (normal rate-limit counters may update). Keep secrets in local/current values only.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -77,7 +77,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"order_id\": \"ORDER-DRYRUN-001\",\n  \"user_id\": \"USER-DRYRUN-001\",\n  \"amount\": 125.0,\n  \"currency\": \"BDT\",\n  \"full_name\": \"Test Customer\",\n  \"mobile_number\": \"01712345678\",\n  \"return_url\": \"https://merchant.example/payment-return\",\n  \"cancel_url\": \"https://merchant.example/payment-cancel\",\n  \"metadata\": {\n    \"environment\": \"dry-run\"\n  }\n}",
+              "raw": "{\n  \"checkout_page\": \"main-store\",\n  \"order_id\": \"ORDER-DRYRUN-001\",\n  \"user_id\": \"USER-DRYRUN-001\",\n  \"amount\": 125.0,\n  \"currency\": \"BDT\",\n  \"full_name\": \"Test Customer\",\n  \"mobile_number\": \"01712345678\",\n  \"return_url\": \"https://merchant.example/payment-return\",\n  \"cancel_url\": \"https://merchant.example/payment-cancel\",\n  \"metadata\": {\n    \"environment\": \"dry-run\"\n  }\n}",
               "options": {
                 "raw": {
                   "language": "json"
@@ -119,7 +119,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"user_id\": \"USER-1001\",\n  \"amount\": 450.00,\n  \"currency\": \"BDT\",\n  \"full_name\": \"Customer Name\",\n  \"email_address\": \"customer@example.com\",\n  \"mobile_number\": \"01712345678\",\n  \"return_url\": \"https://merchant.example/payment-return\",\n  \"cancel_url\": \"https://merchant.example/payment-cancel\",\n  \"webhook_url\": \"https://merchant.example/payment-webhook\",\n  \"description\": \"Order payment\",\n  \"metadata\": {\"cart_id\": \"CART-1001\"}\n}"
+              "raw": "{\n  \"checkout_page\": \"main-store\",\n  \"order_id\": \"{{orderId}}\",\n  \"user_id\": \"USER-1001\",\n  \"amount\": 450.0,\n  \"currency\": \"BDT\",\n  \"full_name\": \"Customer Name\",\n  \"email_address\": \"customer@example.com\",\n  \"mobile_number\": \"01712345678\",\n  \"return_url\": \"https://merchant.example/payment-return\",\n  \"cancel_url\": \"https://merchant.example/payment-cancel\",\n  \"webhook_url\": \"https://merchant.example/payment-webhook\",\n  \"description\": \"Order payment\",\n  \"metadata\": {\n    \"cart_id\": \"CART-1001\"\n  }\n}"
             },
             "url": "{{baseUrl}}/api/geteway/create-payment"
           }
@@ -174,7 +174,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"invoice_number\": \"{{orderId}}\"\n}"
+              "raw": "{\n  \"checkout_page\": \"main-store\",\n  \"invoice_number\": \"{{orderId}}\"\n}"
             },
             "url": "{{baseUrl}}/api/geteway/transaction-status"
           }
@@ -306,6 +306,40 @@
           }
         }
       ]
+    },
+    {
+      "name": "Transaction History (Page Scoped)",
+      "request": {
+        "method": "GET",
+        "header": [
+          {
+            "key": "X-API-Key",
+            "value": "{{pbmKey}}"
+          }
+        ],
+        "url": {
+          "raw": "{{baseUrl}}/api/geteway/transaction-history?checkout_page={{checkoutSlug}}&limit=50",
+          "host": [
+            "{{baseUrl}}"
+          ],
+          "path": [
+            "api",
+            "geteway",
+            "transaction-history"
+          ],
+          "query": [
+            {
+              "key": "checkout_page",
+              "value": "{{checkoutSlug}}"
+            },
+            {
+              "key": "limit",
+              "value": "50"
+            }
+          ]
+        },
+        "description": "Read-only transaction history for the selected Checkout Page. For multiple assigned pages, checkout_page is required. Use next_cursor as the before query parameter to paginate. Uses the existing checkoutSlug collection variable."
+      }
     }
   ]
 }

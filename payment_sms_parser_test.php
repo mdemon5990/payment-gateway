@@ -50,8 +50,22 @@ if (!empty($otp['ok'])) $failures[] = 'Sensitive OTP SMS was not rejected.';
 $GLOBALS['PB_TEST_FB']['settings/hosted_checkout'] = [
     'sms_sender_allowlist' => ['bkash'=>['bKash','16247'],'nagad'=>['NAGAD','16167'],'rocket'=>['DBBL','16216']]
 ];
+$profileOneSettings = pb_checkout_defaults();
+$profileOneSettings['enabled'] = true;
+$profileOneSettings['sms_sender_allowlist']['bkash'][] = 'CUSTOMBKS';
+$profileOneSettings['sms_sender_allowlist']['bkash'][] = 'AMBIGUOUS';
+$profileTwoSettings = pb_checkout_defaults();
+$profileTwoSettings['enabled'] = true;
+$profileTwoSettings['sms_sender_allowlist']['nagad'][] = 'AMBIGUOUS';
+$GLOBALS['PB_TEST_FB']['checkout_profiles'] = [
+    'profile-one-0001'=>['enabled'=>true,'settings'=>$profileOneSettings],
+    'profile-two-0002'=>['enabled'=>true,'settings'=>$profileTwoSettings],
+    'profile-disabled'=>['enabled'=>false,'settings'=>$profileOneSettings]
+];
 if (pb_checkout_sender_method('bkash') !== 'bkash') $failures[] = 'Exact bKash sender allowlist match failed.';
 if (pb_checkout_sender_method('NAGAD') !== 'nagad') $failures[] = 'Exact Nagad sender allowlist match failed.';
+if (pb_checkout_sender_method('CUSTOMBKS') !== 'bkash') $failures[] = 'Sender ID configured only on a Checkout Page was not mapped.';
+if (pb_checkout_sender_method('AMBIGUOUS') !== '') $failures[] = 'A sender ID mapped to two providers was incorrectly trusted.';
 if (pb_checkout_sender_method('Fake-bKash') !== '') $failures[] = 'Non-allowlisted sender was trusted.';
 
 

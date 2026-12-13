@@ -29,7 +29,9 @@ $normalized = geteway_normalize_create_body([
 $assert($normalized['customer_name'] === 'Test Customer', 'full_name mapping');
 $assert($normalized['customer_email'] === 'test@example.com', 'email mapping');
 $assert($normalized['customer_mobile'] === '+8801712345678', 'mobile mapping');
-$assert($normalized['user_id'] === 'ORDER-4', 'user_id defaults to order_id');
+$assert($normalized['user_id'] === '', 'user_id is never inferred from order_id');
+$withUser = geteway_normalize_create_body(['amount'=>100,'order_id'=>'ORDER-4','user_id'=>'USER-4']);
+$assert($withUser['user_id'] === 'USER-4', 'explicit merchant user_id is preserved');
 $assert($normalized['metadata']['order_id'] === 'ORDER-4', 'metadata order_id filled');
 $assert($normalized['cancel_url'] === 'https://merchant.example/return', 'cancel_url defaults to return_url');
 

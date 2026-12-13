@@ -1,14 +1,18 @@
-# AI / Developer Integration Context — Payment Gateway 4.8.3
+# AI / Developer Integration Context — Payment Gateway 4.8.5
 
 Base URL: `https://payment-gateway.go.altare.global`
 Backend: PHP 8.3 + Apache, Firebase Realtime Database. Currency: BDT. Payment methods: incoming bKash, Nagad, Rocket SMS transaction matching and optional static Bangla QR. This is not a bank-card acquiring gateway and does not send automatic MFS payouts.
+
+## Provider integration boundary
+
+Gateway does not call any bKash/Nagad/Rocket provider API because provider API credentials/integration are not part of this project. The Gateway creates its own payment session, shows the merchant's configured receiving account, and verifies a customer-entered TxnID only after the Android SMS collector submits an incoming-credit SMS. The backend parses the raw SMS and matches exact method, amount, TxnID and credit direction. Only a matched server-side record can set `paid` and trigger the signed merchant webhook. No success is inferred from the browser, customer form, QR display or return URL.
 
 ## Important workflow
 
 1. Admin creates one numbered Checkout Page per website, brand or product.
 2. Configure that page's logo URL, brand name, Personal/Agent receiving account numbers, optional collector SIM numbers, SMS sender IDs, instructions and QR image.
-3. Create a Merchant API key in Admin → API & Keys and bind it to the correct Checkout Page.
-4. The merchant's backend calculates the trusted order amount and calls `POST /api/geteway/test-request` first. This endpoint checks the request and the assigned Checkout Page without creating a payment or writing a session.
+3. Create one Merchant API key in Admin → API & Keys and assign multiple Checkout Pages to that same key. Each page has its own settings; a request selects one assigned page with `checkout_page` (the page slug).
+4. The merchant's backend authenticates the user, validates the requested Add Money amount, creates a pending local order, and calls `POST /api/geteway/test-request` first with `checkout_page`. This endpoint checks the request and selected assigned page without creating a payment session or payment index.
 5. When the dry-run passes, the merchant backend calls `POST /api/geteway/create-payment`, stores `pp_id` and `order_id`, and redirects the customer to `checkout_url`.
 6. Customer selects a payment method and then Personal or Agent, sends the exact amount, and enters the receipt TxnID. For QR, the customer also chooses the MFS app used.
 7. Android SMS collectors submit incoming SMS records. The gateway matches exact amount, TxnID, method and incoming-credit direction, then atomically consumes a TxnID at most once. The checkout session becomes `paid` only after successful server-side verification.
@@ -26,7 +30,8 @@ Use either `X-API-Key: PBM_...` or `Authorization: Bearer PBM_...`. Store PBM ke
 | POST | `/api/geteway/create-payment` | PBM | Creates session and payment index |
 | POST | `/api/geteway/verify-payment` | PBM | Returns the current result for `pp_id`; does not submit a customer TxnID |
 | GET | `/api/geteway/status?pp_id=...` | PBM | Authenticated status lookup |
-| POST | `/api/geteway/transaction-status` | PBM | v1 status by `invoice_number` or `order_id` |
+| GET | `/api/geteway/transaction-history?checkout_page=...&limit=50` | PBM | Page-scoped merchant transaction history; paginate with `before` cursor |
+| POST | `/api/geteway/transaction-status` | PBM | v1 status by `invoice_number` or `order_id`; include `checkout_page` when key is assigned to multiple pages |
 | POST | `/api/geteway/v2/transaction-status` | PBM | v2 status by verified `trxId` / `trx_id` |
 | POST | `/api/geteway/cancel-payment` | PBM | Cancels an open session |
 | POST | `/api/geteway/refund-payment` | PBM | Records a full refund request for Admin; no automatic payout |
@@ -43,6 +48,7 @@ Use either `X-API-Key: PBM_...` or `Authorization: Bearer PBM_...`. Store PBM ke
 
 ```json
 {
+  "checkout_page": "main-store",
   "order_id": "ORDER-TEST-001",
   "user_id": "USER-1001",
   "amount": 125.00,
@@ -56,7 +62,7 @@ Use either `X-API-Key: PBM_...` or `Authorization: Bearer PBM_...`. Store PBM ke
 }
 ```
 
-Success response contains `mode: "dry_run"`, `data.ok: true`, field-level `checks`, `would_create_payment: false` and `payment_session_writes: 0` (the normal rate-limit counter may update). No payment session or payment index is created; normal PBM authentication and rate-limit counters still run. A valid PBM key is required, and the assigned page must be enabled.
+Success response contains `mode: "dry_run"`, `data.ok: true`, field-level `checks`, `would_create_payment: false` and `payment_session_writes: 0` (the normal rate-limit counter may update). No payment session or payment index is created; normal PBM authentication and rate-limit counters still run. A valid PBM key is required, and the selected page must be assigned to that key and enabled.
 
 ## Create-payment request example
 
@@ -64,6 +70,7 @@ Success response contains `mode: "dry_run"`, `data.ok: true`, field-level `check
 
 ```json
 {
+  "checkout_page": "main-store",
   "order_id": "ORDER-1001",
   "user_id": "USER-1001",
   "amount": 450.00,
@@ -79,7 +86,7 @@ Success response contains `mode: "dry_run"`, `data.ok: true`, field-level `check
 }
 ```
 
-Use unique `order_id` per merchant key. Amount must be calculated from the merchant's trusted database, not from browser input. Save `pp_id` privately. Redirect the browser to the returned `checkout_url`.
+Use a unique `order_id` per website/page. The gateway isolates order-idempotency paths by selected page for keys that use the multi-page assignment field. Amount must be calculated from the merchant's trusted database, not from browser input. Save `pp_id` privately. Redirect the browser to the returned `checkout_url`.
 
 ## Safe merchant settlement
 
@@ -102,3 +109,21 @@ Use unique `order_id` per merchant key. Amount must be calculated from the merch
 ## Test boundaries
 
 The dry-run endpoint does not create a payment. To perform a real end-to-end payment test, use a low-value transaction on a separately assigned test checkout page and an authorized MFS receiving account. Do not generate fake paid records, consume a real TxnID, call refund against a real payment, or run load tests against production payment-write routes. The local automated suite tests source behavior, route method guards, payload validation and concurrency primitives; it cannot validate a live Firebase project or Altare resource pool.
+
+
+## User-entered Add Money amount (PHP / HTML site)
+
+- HTML renders an amount input and Add Money button only. It sends the amount to the merchant's own PHP route, not directly to the gateway.
+- PHP must read the authenticated user ID/name from its own login session/database, validate the amount limits and decimals, create a unique pending order, and derive the `checkout_page` slug from server configuration for that website.
+- PHP calls `POST /api/geteway/create-payment` with `checkout_page`, unique `order_id`, server-authenticated `user_id`, validated `amount`, `currency: BDT`, `full_name`, `return_url`, and `webhook_url`. PBM key is in a server secret/environment variable only.
+- Redirect to the returned `checkout_url`. Customer chooses bKash/Nagad/Rocket and Personal/Agent on Gateway checkout.
+- Credit wallet only after validating the webhook HMAC and re-checking PBM-authenticated status (`completed`/`paid`). Use one database transaction with unique order/event constraints so retries cannot credit twice. Never credit on browser return alone.
+
+## Shared key selection rule
+
+`checkout_profile_ids` stores the assigned page ID list. Old `checkout_profile_id` is retained for one-page keys. When multiple pages are assigned, each create/test request MUST include `checkout_page` (slug) or `checkout_profile_id` (assigned ID). Unassigned/disabled page selectors are rejected.
+
+
+## Merchant user identity
+
+The Gateway cannot read a merchant site's login session. The merchant PHP backend obtains the authenticated user ID from its own `$_SESSION['user_id']` or database and sends it as `user_id`. The browser submits the requested amount to the merchant backend only; that backend validates the amount and uses its trusted order record. `user_id` is required and is never inferred from `order_id`.

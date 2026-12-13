@@ -1,4 +1,4 @@
-# Payment Gateway Backend 4.8.3
+# Payment Gateway Backend 4.8.5
 
 PHP 8.3 + Apache + Firebase Realtime Database backend for the Android bKash/Nagad/Rocket SMS collector, PBV verification, multi-merchant hosted checkout pages, first-party Geteway APIs and signed merchant webhooks.
 
@@ -14,11 +14,12 @@ PHP 8.3 + Apache + Firebase Realtime Database backend for the Android bKash/Naga
 
 ## Multi-Website Checkout
 
-Create multiple Checkout Pages in Admin → Checkout Pages. Each page has its own slug, brand, logo, allowed domains, bKash/Nagad/Rocket methods, Personal/Agent receiving numbers, collector SIM details, sender allowlist and instructions. Bind one PBM key per website/page from Admin → API & Keys. Pages can be disabled or edited independently. New sessions use the latest settings; existing sessions retain their original snapshot until expiry.
+Create multiple Checkout Pages in Admin → Checkout Pages. Each page has its own slug, brand, logo, allowed domains, bKash/Nagad/Rocket methods, Personal/Agent receiving numbers, collector SIM details, sender allowlist and instructions. Assign one PBM key to one or more pages from Admin → API & Keys. Each create-payment request selects its page using the `checkout_page` slug; a multi-page key without a selector is rejected. Pages can be disabled or edited independently. New sessions use the latest settings; existing sessions retain their original snapshot until expiry.
 
 ## Merchant API
 
 - `POST /api/geteway/create-payment`
+- `GET /api/geteway/transaction-history?checkout_page=...&limit=50`
 - `POST /api/geteway/verify-payment`
 - `GET /api/geteway/status?pp_id=...`
 - `POST /api/geteway/transaction-status` (v1 invoice lookup)
@@ -36,7 +37,7 @@ Only methods enabled in the assigned page are shown: bKash, Nagad, Rocket Person
 
 ## Tests
 
-Run `php -l` on all runtime/test PHP files, then run the included SMS parser, rate limit, Admin security/session, Geteway, TxnID claim, checkout number, checkout profile and platform regression tests.
+Run `php -l` on all runtime/test PHP files, then run the included SMS parser, rate limit, Admin security/session, Geteway, TxnID claim, checkout number, checkout profile platform regression tests and `geteway_transaction_history_test.php`.
 
 
 ## Developer tools
@@ -50,4 +51,17 @@ Run `php -l` on all runtime/test PHP files, then run the included SMS parser, ra
 
 ## Read-only API dry run
 
-`POST /api/geteway/test-request` requires the same active PBM key as Create Payment. It validates sample fields and assigned checkout page settings but never creates a checkout session or writes a payment record. Use it before enabling real payment creation. See `AI_CHECKOUT_INTEGRATION_CONTEXT.md` for exact examples.
+`POST /api/geteway/test-request` requires the same active PBM key as Create Payment. It validates sample fields and the explicitly selected, assigned checkout page but never creates a checkout session or writes a payment record. Use it before enabling real payment creation. See `AI_CHECKOUT_INTEGRATION_CONTEXT.md` for exact examples.
+
+## Multi-site Merchant API Key
+
+একটি PBM Merchant API key একাধিক Checkout Page-এ assign করা যায়। প্রতিটি create/test request এবং invoice status v1 lookup-এ `checkout_page` slug পাঠাতে হবে, যদি key-তে একাধিক page assigned থাকে। প্রতিটি page-এর configuration এবং modern page-assigned key-এর order idempotency index আলাদা থাকে।
+
+
+## Merchant user identity and payment flow
+
+Gateway merchant website-এর logged-in account নিজে শনাক্ত করতে পারে না। Merchant backend নিজের session/database থেকে authenticated `user_id` নেবে এবং server-validated amount/order পাঠাবে। `user_id` বাধ্যতামূলক; এটি `order_id` থেকে তৈরি হয় না।
+
+এই project-এ bKash/Nagad/Rocket provider API বা provider payment-initiation integration নেই। Customer Checkout-এ receiving number দেখে নিজে transfer করে TxnID পাঠায়। Android SMS collector-এর incoming-credit SMS থেকে backend raw SMS parse করে exact amount, method, TxnID ও credit direction মিলিয়ে Firebase-এ status `paid` করে। Browser return বা customer input একা Paid proof নয়।
+
+Merchant history: `GET /api/geteway/transaction-history?checkout_page=your-page&limit=50` (PBM key; cursor pagination via `before`).

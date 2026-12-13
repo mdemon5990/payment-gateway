@@ -36,6 +36,9 @@ $payload = [
 ];
 $result = geteway_validate_test_request($payload, $key, $profile);
 $assert($result['ok'] === true, 'valid sample request passes dry-run validation');
+$missingUser = $payload; unset($missingUser['user_id']);
+$missingUserResult = geteway_validate_test_request($missingUser, $key, $profile);
+$assert($missingUserResult['ok'] === false && in_array('user_id', $missingUserResult['failed_checks'], true), 'merchant must explicitly send the authenticated website user ID');
 $assert($result['would_create_payment'] === false && $result['payment_session_writes'] === 0, 'dry-run creates no payment session or payment-index writes');
 $assert(($result['checks']['mobile_number'] ?? $result['checks']['customer_mobile'] ?? false) === true, 'valid Bangladesh mobile is accepted');
 $assert(($result['checks']['domain_return_url'] ?? false) === true, 'return URL host matches assigned page domain');

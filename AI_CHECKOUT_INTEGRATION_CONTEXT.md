@@ -1,4 +1,4 @@
-# AI / Developer Integration Context — Payment Gateway 4.8.5
+# AI / Developer Integration Context — Payment Gateway 4.8.6
 
 Base URL: `https://payment-gateway.go.altare.global`
 Backend: PHP 8.3 + Apache, Firebase Realtime Database. Currency: BDT. Payment methods: incoming bKash, Nagad, Rocket SMS transaction matching and optional static Bangla QR. This is not a bank-card acquiring gateway and does not send automatic MFS payouts.

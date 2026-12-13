@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Payment Gateway Geteway API v4.8.5",
+    "name": "Payment Gateway Geteway API v4.8.6",
     "description": "First-party Firebase-backed hosted checkout with multi-page PBM key selection using checkout_page. Includes a safe PBM-authenticated dry-run request; dry-run does not create a payment session or index (normal rate-limit counters may update). Keep secrets in local/current values only.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },

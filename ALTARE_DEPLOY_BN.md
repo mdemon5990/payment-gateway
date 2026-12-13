@@ -1,4 +1,4 @@
-# Altare Deployment — Payment Gateway 4.8.5
+# Altare Deployment — Payment Gateway 4.8.6
 
 ## Environment Variables
 
@@ -17,7 +17,7 @@ Optional: `PB_WEBHOOK_DISPATCH_SECRET` only when using the protected manual webh
 ## Docker Image
 
 ```text
-ghcr.io/mdemon5990/payment-gateway:v4.8.5
+ghcr.io/mdemon5990/payment-gateway:v4.8.6
 ```
 
 Altare Docker App internal port: `10000`. Use the existing App and Firebase project. Keep the production HTTPS domain unchanged.
@@ -27,7 +27,7 @@ Altare Docker App internal port: `10000`. Use the existing App and Firebase proj
 1. Upload the files in `Backend/` to the repository's `Backend/` folder, or use the flat Backend upload pack at repository root if the current workflow detects flat layout.
 2. Keep `.github/workflows/publish-image.yml` at the exact repository path.
 3. Commit and wait for every PHP syntax/test and Docker publication step to succeed.
-4. Redeploy the exact `v4.8.5` image in the existing Altare Docker App.
+4. Redeploy the exact `v4.8.6` image in the existing Altare Docker App.
 
 একটি shared PBM key-এর secret compromise হলে ওই key-তে assigned সব website ঝুঁকিতে পড়বে। আলাদা security boundary দরকার হলে আলাদা PBM key ব্যবহার করুন।
 
@@ -55,7 +55,7 @@ https://payment-gateway.go.altare.global/api/health
 https://payment-gateway.go.altare.global/admin
 ```
 
-Expected `/api/health`: `ok:true`, `configured:true`, `firebase:true`, `backend_version:4.8.5`.
+Expected `/api/health`: `ok:true`, `configured:true`, `firebase:true`, `backend_version:4.8.6`.
 
 ## Operational Limits
 
@@ -66,7 +66,7 @@ The rate limiter hard cap is 6,000 requests/minute per API key, not a throughput
 Refund endpoint records a request. Actual bKash/Nagad/Rocket payout is manual; Admin records the real reference before marking it refunded. No automatic disbursement API is present.
 
 
-## Checkout 4.8.5 changes
+## Checkout 4.8.6 changes
 
 - Customer checkout has a responsive mobile/desktop two-column layout.
 - Method and Personal/Agent account selection are separate steps.
@@ -80,6 +80,14 @@ Refund endpoint records a request. Actual bKash/Nagad/Rocket payout is manual; A
 Use Docker App port `10000` and the image tag above. Leave the image start command empty so its `apache2ctl configtest && exec apache2-foreground` command is used. The container health check uses `GET /healthz`. In the console, a line `Stop requested` followed by `exit code 0` indicates a graceful stop signal, not a PHP fatal error. Check the app power controls, deploy history and event timeline if it stops immediately after Apache starts.
 
 
-## 4.8.5 update
+## 4.8.6 update
 
 This release adds page-scoped `GET /api/geteway/transaction-history`, requires merchant `user_id` explicitly, and uses active Checkout Page sender allowlists when classifying incoming SMS. It does not add provider API calls: customer MFS transfers remain manual and Paid requires the verified incoming collector SMS.
+
+
+## Admin and GET Checkout Link update 4.8.6
+
+- Admin no longer performs a forced full-page refresh every 10 seconds. Use the browser refresh when a manual reload is needed.
+- Checkout Pages shows a copyable GET customer URL pattern, GET redirect API pattern and HTML Pay Now anchor.
+- Payment session creation remains server-to-server `POST /api/geteway/create-payment`; the returned `payment_url`/`pp_id` opens through GET. A stable page slug alone is not an order-specific payment link.
+- Removed internal database/backend tagline text from the Admin layout.

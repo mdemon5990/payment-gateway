@@ -1,2 +1,2 @@
-Payment Gateway Backend 4.8.5
+Payment Gateway Backend 4.8.6
 Merchant user identity enforcement, page-scoped SMS sender mapping and transaction history API.

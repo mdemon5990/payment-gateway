@@ -1,4 +1,4 @@
-# Payment Gateway API Guide 4.8.5
+# Payment Gateway API Guide 4.8.6
 
 Base URL: `https://payment-gateway.go.altare.global`
 
@@ -204,7 +204,15 @@ Only an open session belonging to the authenticated PBM key can be cancelled. A 
 
 `GET /api/geteway/checkout/redirect?pp_id=64-character-random-payment-token`
 
-Redirects the customer to the correct page-specific `/checkout/{slug}/{pp_id}` URL. Prefer the `checkout_url` returned by Create Payment.
+এটাই browser-facing GET redirect link। এটি HTTP 302 দিয়ে সঠিক page-specific `/checkout/{slug}/{pp_id}` Hosted Checkout Page খুলে দেয়। যেকোনো PHP, HTML, WordPress বা অন্য website-এর Pay button-এ এটি ব্যবহার করা যাবে।
+
+**সঠিক flow:** Merchant server প্রথমে `POST /api/geteway/create-payment` দিয়ে trusted `amount`, `order_id`, authenticated `user_id` ও `checkout_page` পাঠাবে। Response-এ `pp_id` এবং `payment_url` আসবে। এরপর customer browser-কে `payment_url`-এ redirect করবে, অথবা GET redirect pattern ব্যবহার করবে:
+
+```html
+<a href="https://payment-gateway.go.altare.global/api/geteway/checkout/redirect?pp_id=YOUR_PAYMENT_ID">Pay Now</a>
+```
+
+এখানে `YOUR_PAYMENT_ID` হলো ওই order-এর create-payment response-এর `pp_id`। একটি স্থায়ী page slug একা কোনো নির্দিষ্ট order, amount বা user চিহ্নিত করতে পারে না; প্রতিটি transaction-এর জন্য আলাদা `pp_id` প্রয়োজন। PBM secret কখনো HTML/JavaScript বা public link-এ রাখবেন না। Prefer the `payment_url` returned by Create Payment.
 
 ## 10. Refund Request
 

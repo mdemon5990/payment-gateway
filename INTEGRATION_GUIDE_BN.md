@@ -58,3 +58,8 @@ The API is HTTPS + JSON and can be used from Node.js, Python, Java, .NET, WHMCS,
 ## Transaction History API
 
 `GET /api/geteway/transaction-history?checkout_page=your-page-slug&limit=50` with `X-API-Key: PBM_...` returns only that key's selected Checkout Page transactions. Use `next_cursor` as `before` to fetch the next page. Keep the same `checkout_page` selector for every page of results.
+
+
+## Customer GET Checkout Link
+
+`POST /api/geteway/create-payment` creates the order-bound session and returns `payment_url` plus `pp_id`. The customer opens that URL with GET. An equivalent redirect endpoint is `GET /api/geteway/checkout/redirect?pp_id={pp_id}`, which responds with HTTP 302 to the correct `/checkout/{slug}/{pp_id}` page. Use the returned `payment_url` or this GET redirect link in an HTML anchor. The PBM secret stays on the merchant server; do not put it in browser code.

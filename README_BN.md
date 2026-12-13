@@ -1,4 +1,4 @@
-# Payment Gateway Backend 4.8.2
+# Payment Gateway Backend 4.8.3
 
 PHP 8.3 + Apache + Firebase Realtime Database backend for the Android bKash/Nagad/Rocket SMS collector, PBV verification, multi-merchant hosted checkout pages, first-party Geteway APIs and signed merchant webhooks.
 
@@ -42,3 +42,12 @@ Run `php -l` on all runtime/test PHP files, then run the included SMS parser, ra
 ## Developer tools
 
 `Geteway_Postman_Collection.json` Postman-এ Import করে health, create, verify, status v1/v2, cancel, refund ও checkout route পরীক্ষা করুন। বাস্তব PBM key শুধু Postman local/current variable-এ রাখুন; collection export করে secret প্রকাশ করবেন না.
+
+
+## Customer-safe checkout status
+
+`GET /api/checkout/public-status?session_id=64_HEX_TOKEN` returns only a limited session status, amount, currency, expiry and (only after `paid`) verified method/TxnID. It is rate-limited per session and IP. This endpoint is for the checkout UI only. A merchant must use a PBM-authenticated status endpoint or verify the signed `payment.paid` webhook before fulfilling an order.
+
+## Read-only API dry run
+
+`POST /api/geteway/test-request` requires the same active PBM key as Create Payment. It validates sample fields and assigned checkout page settings but never creates a checkout session or writes a payment record. Use it before enabling real payment creation. See `AI_CHECKOUT_INTEGRATION_CONTEXT.md` for exact examples.

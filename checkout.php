@@ -841,6 +841,51 @@ function pb_api_checkout_cancel(): void {
     pb_checkout_json((int)$result['http_code'], ['ok'=>$result['ok'], 'status'=>$result['status'], 'message'=>$result['message']]);
 }
 
+function pb_api_checkout_public_status(): void {
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') {
+        pb_checkout_json(405, ['ok'=>false, 'message'=>'GET required.']);
+    }
+    $token = trim((string)($_GET['session_id'] ?? ($_GET['pp_id'] ?? '')));
+    if (!preg_match('/^[a-f0-9]{64}$/', $token)) {
+        pb_checkout_json(422, ['ok'=>false, 'message'=>'A valid checkout session token is required.']);
+    }
+    $sessionHash = hash('sha256', $token);
+    $remote = trim((string)($_SERVER['REMOTE_ADDR'] ?? 'unknown'));
+    $limitHash = hash('sha256', $sessionHash . "\0" . $remote);
+    $limit = pb_token_bucket_rate_limit('checkout-public-status', $limitHash, 60, 60, 60);
+    if (empty($limit['available'])) {
+        header('Retry-After: 3');
+        pb_checkout_json(503, ['ok'=>false, 'message'=>'Checkout status is temporarily unavailable.']);
+    }
+    if (empty($limit['allowed'])) {
+        header('Retry-After: ' . max(1, (int)$limit['retry_after']));
+        pb_checkout_json(429, ['ok'=>false, 'message'=>'Too many status checks. Retry shortly.']);
+    }
+    $session = pb_checkout_get_session($token);
+    if (!$session) pb_checkout_json(404, ['ok'=>false, 'message'=>'Checkout session not found.']);
+    $session = pb_checkout_refresh_expiry($session);
+    $session = pb_checkout_recover_stale_session($session);
+    $record = is_array($session['record'] ?? null) ? $session['record'] : [];
+    if (strtolower((string)($record['status'] ?? '')) === 'verifying') {
+        $session = pb_checkout_reconcile_session($session);
+        $record = is_array($session['record'] ?? null) ? $session['record'] : [];
+    }
+    $status = strtolower((string)($record['status'] ?? 'unknown'));
+    $paid = $status === 'paid';
+    pb_checkout_json(200, [
+        'ok'=>true,
+        'status'=>$status,
+        'order_id'=>(string)($record['order_id'] ?? $record['invoice_id'] ?? ''),
+        'amount'=>(float)($record['amount'] ?? 0),
+        'currency'=>(string)($record['currency'] ?? 'BDT'),
+        'expires_at'=>(int)($record['expires_at'] ?? 0),
+        'verified_at'=>$paid ? (int)($record['verified_at'] ?? 0) : 0,
+        'method'=>$paid ? (string)($record['verified_method'] ?? '') : '',
+        'txn_id'=>$paid ? (string)($record['verified_txn_id'] ?? '') : '',
+        'retry_after_ms'=>2500
+    ]);
+}
+
 function pb_checkout_lock_context(): string {
     if (empty($GLOBALS['PB_CHECKOUT_VERIFY_CONTEXT']) || !is_array($GLOBALS['PB_CHECKOUT_VERIFY_CONTEXT'])) return '';
     $ctx =& $GLOBALS['PB_CHECKOUT_VERIFY_CONTEXT'];
@@ -1025,8 +1070,7 @@ function pb_checkout_page(string $token): void {
     header('Referrer-Policy: no-referrer');
     header('Content-Type: text/html; charset=utf-8');
     $session = [];
-    try { $session = pb_checkout_get_session($token); }
-    catch (Throwable $e) { $session = []; }
+    try { $session = pb_checkout_get_session($token); } catch (Throwable $e) { $session = []; }
     $error = '';
     if (!$session) { http_response_code(404); $error = 'This payment link is invalid or no longer available.'; }
     elseif ($session) {
@@ -1049,186 +1093,185 @@ function pb_checkout_page(string $token): void {
     $orderId = (string)($record['order_id'] ?? $record['invoice_id'] ?? '');
     $returnLink = pb_checkout_return_link((string)($record['return_url'] ?? ''), $token, 'success', $orderId);
     $cancelLink = pb_checkout_return_link((string)($record['cancel_url'] ?? ''), $token, 'cancelled', $orderId);
-    $verifyNumber = false;
     $externalUserId = trim((string)($record['external_user_id'] ?? ''));
     $customerName = trim((string)($record['customer_name'] ?? ''));
     $optionsJson = json_encode($options, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT);
     if ($optionsJson === false) $optionsJson = '[]';
+    $availableMethods = [];
+    foreach ($options as $option) {
+        if (!is_array($option)) continue;
+        $method = strtolower((string)($option['method'] ?? ''));
+        if (in_array($method, ['bkash','nagad','rocket','bangla_qr'], true)) $availableMethods[$method] = true;
+    }
+    $providerMeta = [
+        'bkash'=>['name'=>'bKash','sub'=>'Mobile financial service','logo'=>'bKash','class'=>'bkash'],
+        'nagad'=>['name'=>'Nagad','sub'=>'Digital financial service','logo'=>'নগদ','class'=>'nagad'],
+        'rocket'=>['name'=>'Rocket','sub'=>'DBBL Mobile Banking','logo'=>'ROCKET','class'=>'rocket'],
+        'bangla_qr'=>['name'=>'Bangla QR','sub'=>'Scan with supported app','logo'=>'QR','class'=>'qr']
+    ];
     $initialNotice = $error;
-    if ($initialNotice === '' && $status === 'paid') $initialNotice = 'Payment verified successfully.';
+    if ($initialNotice === '' && $status === 'paid') $initialNotice = 'Payment has been verified by the gateway.';
     elseif ($initialNotice === '' && $status === 'expired') $initialNotice = 'This payment link has expired.';
     elseif ($initialNotice === '' && $status === 'cancelled') $initialNotice = 'This payment was cancelled.';
-    elseif ($initialNotice === '' && $status === 'verifying') $initialNotice = 'Payment verification is already in progress. Refresh this page in a moment.';
+    elseif ($initialNotice === '' && $status === 'verifying') $initialNotice = 'Verification is already running. We are checking the latest payment status.';
+    $expiresAt = (int)($record['expires_at'] ?? 0);
+    $description = trim((string)($record['description'] ?? ''));
     ?>
 <!doctype html>
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f4f7f9"><title><?=h($brand)?> · Secure Payment</title>
+<meta name="theme-color" content="#f7f8fc"><title><?=h($brand)?> · Secure Checkout</title>
 <style>
-:root{color-scheme:light;--accent:#ff0049;--ink:#1e293b;--muted:#64748b;--line:#e2e8f0;--soft:#f4f7f9;--green:#00a884}
-*{box-sizing:border-box}html,body{margin:0;min-height:100%;background:var(--soft);font-family:Inter,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;color:var(--ink)}
-#sp-wrapper{min-height:100vh;min-height:100dvh;display:flex;justify-content:center;align-items:center;padding:15px 15px calc(20px + env(safe-area-inset-bottom,0px))}
-#sp-wrapper .sp-box{background:#fff;width:100%;max-width:410px;height:85vh;height:85dvh;max-height:790px;min-height:560px;border-radius:20px;box-shadow:0 10px 35px rgba(0,0,0,.08);display:flex;flex-direction:column;overflow:hidden;position:relative}
-.sp-header{padding-top:15px;flex-shrink:0}.sp-topbar{display:flex;justify-content:space-between;align-items:center;padding:0 15px}.sp-topbar img{height:32px;max-width:130px;border-radius:6px;object-fit:contain}.sp-cancel-btn{background:#fee2e2;color:#ef4444;border:0;width:32px;height:32px;border-radius:50%;font-size:16px;display:flex;justify-content:center;align-items:center;cursor:pointer}
-.sp-brand{text-align:center;margin-top:5px}.sp-brand-logo{height:55px;max-width:120px;object-fit:contain;border-radius:12px;margin:0 auto;display:block}.sp-brand-mark{height:52px;width:64px;margin:0 auto;display:grid;place-items:center;background:#fff0f4;color:var(--accent);border-radius:14px;font-size:17px;font-weight:850;letter-spacing:-1px}.sp-brand h3{font-size:16px;font-weight:750;color:var(--ink);margin-top:8px}
-.sp-header-tabs{display:flex;justify-content:center;gap:10px;margin-top:15px;padding:0 10px 12px;border-bottom:1px solid #f1f5f9}.sp-htab{display:flex;align-items:center;gap:6px;background:#f8fafc;color:#475569;border:1px solid var(--line);padding:7px 14px;border-radius:30px;font-size:12px;font-weight:650;cursor:pointer}.sp-htab.active{background:var(--accent);color:#fff;border-color:var(--accent);box-shadow:0 4px 10px rgba(255,0,73,.2)}
-.sp-menu-wrapper{padding:12px 15px 0;flex-shrink:0}.sp-menu{display:flex;background:#f1f5f9;border-radius:30px;padding:4px;width:100%}.sp-mbtn{flex:1;text-align:center;font-size:12px;font-weight:650;color:#64748b;padding:10px 5px;border-radius:25px;cursor:pointer;background:transparent;border:0}.sp-mbtn.active{background:var(--accent);color:#fff;box-shadow:0 4px 10px rgba(255,0,73,.22)}
-.sp-content{flex:1;padding:15px;overflow-y:auto;scrollbar-width:thin}.sp-tab-content{display:none;animation:spFadeIn .25s ease}.sp-tab-content.active{display:block}@keyframes spFadeIn{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}
-.sp-intro{font-size:12px;color:var(--muted);line-height:1.55;margin:1px 0 8px}.sp-amount-summary{display:flex;align-items:center;justify-content:space-between;gap:12px;background:#fff0f4;border:1px solid #f7c4d2;border-radius:11px;padding:11px 13px;margin:10px 0 8px}.sp-amount-summary span{font-size:10px;font-weight:800;letter-spacing:.8px;color:#9f1239}.sp-amount-summary strong{font-size:19px;font-weight:900;color:#be123c;white-space:nowrap}.sp-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:18px 12px;padding-top:10px}.sp-card{background:#fff;border:2px solid var(--line);border-radius:10px;min-height:74px;display:flex;flex-direction:column;justify-content:center;align-items:center;gap:5px;position:relative;cursor:pointer;transition:all .2s;padding:10px 5px;color:var(--ink)}.sp-card:hover{border-color:var(--accent);box-shadow:0 4px 12px rgba(255,0,73,.1);transform:translateY(-2px)}.sp-card.selected{border-color:var(--accent);background:#fff0f4}.sp-card .method-name{font-size:14px;font-weight:800}.sp-card .account-name{font-size:9px;font-weight:750;color:#64748b;letter-spacing:.7px}.sp-ribbon{position:absolute;top:-10px;right:-5px;background:var(--green);color:#fff;font-size:9px;font-weight:800;padding:4px 8px;border-radius:20px;box-shadow:0 2px 6px rgba(0,184,148,.25);letter-spacing:.4px}
-.sp-selected{display:none;margin-top:18px;border:1px solid #f2c7d3;background:#fff8fa;border-radius:13px;padding:13px}.sp-selected.show{display:block}.sp-selected h4{font-size:14px;margin:0 0 8px}.sp-instruction{font-size:11px;color:#64748b;line-height:1.55;margin:0 0 11px}.sp-number-row{display:flex;gap:7px;align-items:center;background:#fff;border:1px dashed #f3a8bd;border-radius:9px;padding:9px 10px;margin-bottom:11px}.sp-number{font-weight:850;font-size:17px;letter-spacing:.5px;overflow-wrap:anywhere;flex:1}.sp-number-row[hidden],.sp-qr-panel[hidden]{display:none!important}.sp-qr-panel{margin:0 0 12px;padding:12px;background:#fff;border:1px solid #e2e8f0;border-radius:11px;text-align:center}.sp-qr-panel img{display:block;width:100%;max-width:230px;max-height:230px;object-fit:contain;margin:0 auto 9px;background:#fff}.sp-qr-merchant{font-size:12px;font-weight:800;color:#334155;margin:6px 0}.sp-qr-panel select{width:100%;padding:10px;border:1px solid var(--line);border-radius:9px;background:#fff;font:inherit;font-size:13px}.sp-copy{border:0;background:#fee2e2;color:#be123c;border-radius:7px;padding:7px 10px;width:auto;font-size:11px;font-weight:750;cursor:pointer}.sp-form label{display:block;font-size:11px;color:#475569;font-weight:650;margin:9px 0 5px}.sp-form input{display:block;width:100%;border:1px solid var(--line);border-radius:9px;background:#fff;padding:11px 12px;font:inherit;font-size:13px;outline:none}.sp-form input:focus{border-color:var(--accent);box-shadow:0 0 0 3px #ff00491b}.sp-pay-btn{flex-shrink:0;width:calc(100% - 30px);margin:0 15px 15px;background:var(--accent);color:#fff;border:0;border-radius:10px;padding:14px;font-size:14px;font-weight:800;cursor:pointer;box-shadow:0 5px 13px rgba(255,0,73,.18)}.sp-pay-btn:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}
-.sp-details-box{border:1px solid var(--line);border-radius:12px;padding:13px}.sp-details-box h4{font-size:14px;margin:0 0 10px}.sp-table{width:100%;border-collapse:collapse;font-size:12px}.sp-table th,.sp-table td{text-align:left;padding:9px 4px;border-bottom:1px solid #f1f5f9}.sp-table th{color:#64748b;font-weight:600;width:42%}.sp-table td{font-weight:700;overflow-wrap:anywhere}.sp-table tr:last-child th,.sp-table tr:last-child td{border-bottom:0}
-.sp-notice{margin:0 15px 12px;padding:10px 12px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e40af;border-radius:10px;font-size:11px;line-height:1.5}.sp-notice.error{border-color:#fecaca;background:#fef2f2;color:#b91c1c}.sp-notice.success{border-color:#a7f3d0;background:#ecfdf5;color:#047857}.sp-modal-overlay,.sp-redirect-overlay{position:absolute;inset:0;background:rgba(15,23,42,.56);z-index:20;display:none;align-items:center;justify-content:center;padding:20px}.sp-modal-overlay.show,.sp-redirect-overlay.active{display:flex}.sp-modal{background:#fff;width:100%;max-width:300px;border-radius:16px;padding:22px;text-align:center;box-shadow:0 15px 45px #0003}.sp-modal h3{font-size:17px;margin:10px 0 7px}.sp-modal p{font-size:12px;color:#64748b;line-height:1.5}.sp-modal-actions{display:flex;gap:9px;margin-top:17px}.sp-modal-actions button{flex:1;border:0;border-radius:9px;padding:10px 8px;font-size:11px;font-weight:750;cursor:pointer}.sp-btn-keep{background:#f1f5f9;color:#334155}.sp-btn-cancel-pay{background:#fee2e2;color:#b91c1c}.sp-spinner{width:34px;height:34px;border:3px solid #fee2e2;border-top-color:var(--accent);border-radius:50%;margin:0 auto 12px;animation:spin .8s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}.sp-footer{text-align:center;color:#94a3b8;font-size:9px;padding:0 12px 10px}
-@media(max-height:620px){#sp-wrapper .sp-box{height:94dvh;min-height:500px}}@media(max-width:360px){.sp-grid{gap:16px 9px}.sp-htab{padding:7px 10px;font-size:11px}.sp-number{font-size:15px}}
+:root{color-scheme:light;--ink:#172033;--muted:#69758b;--line:#e5e9f1;--soft:#f5f7fb;--paper:#fff;--primary:#5a54e8;--primary-soft:#f0efff;--success:#0d9b70;--danger:#d9435c;--shadow:0 18px 55px rgba(27,39,72,.09)}
+*{box-sizing:border-box}html{min-height:100%;background:var(--soft)}body{margin:0;min-height:100vh;min-height:100dvh;background:radial-gradient(circle at 10% 0,#eeefff 0,transparent 35%),var(--soft);font-family:Inter,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;color:var(--ink);padding:24px 16px calc(28px + env(safe-area-inset-bottom,0px))}
+button,input{font:inherit}button{touch-action:manipulation}#checkout-root{width:100%;max-width:1040px;margin:0 auto}.checkout-header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 auto 18px;max-width:1040px}.brand-lockup{display:flex;align-items:center;gap:12px;min-width:0}.merchant-logo{width:46px;height:46px;border:1px solid var(--line);border-radius:14px;object-fit:contain;background:#fff;padding:5px;flex:0 0 auto}.merchant-mark{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#625cf3,#3f3ab7);display:grid;place-items:center;color:#fff;font-size:15px;font-weight:900;letter-spacing:-1px;box-shadow:0 7px 17px #5851dd30;flex:0 0 auto}.merchant-title{font-size:16px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}.secure-label{display:flex;align-items:center;gap:7px;color:#607086;font-size:11px;font-weight:750;letter-spacing:.08em;white-space:nowrap}.secure-dot{width:8px;height:8px;border-radius:50%;background:#18b881;box-shadow:0 0 0 4px #18b8811c}
+.checkout-layout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(285px,.85fr);gap:18px;align-items:start}.checkout-card{background:var(--paper);border:1px solid #e9edf4;border-radius:22px;box-shadow:var(--shadow);min-width:0;overflow:hidden}.main-card{padding:25px}.summary-card{padding:22px;position:sticky;top:16px}.card-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:17px}.eyebrow{color:#858da0;font-size:10px;font-weight:850;letter-spacing:.12em;text-transform:uppercase}.heading-title{font-size:21px;font-weight:850;letter-spacing:-.035em;margin:5px 0 0}.cancel-btn{border:1px solid var(--line);background:#fff;color:#788196;width:36px;height:36px;border-radius:11px;font-size:21px;cursor:pointer;display:grid;place-items:center}.amount-box{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 18px;margin:0 0 22px;border-radius:16px;background:linear-gradient(115deg,#f4f2ff,#faf9ff);border:1px solid #e8e5ff}.amount-caption{font-size:10px;color:#777c9e;font-weight:800;letter-spacing:.09em;text-transform:uppercase}.amount-value{font-size:27px;font-weight:900;letter-spacing:-.04em;color:#3935a9;white-space:nowrap}.step-title{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:850;margin:19px 0 11px}.step-number{width:23px;height:23px;display:grid;place-items:center;border-radius:8px;background:#eeeefe;color:#514bd6;font-size:11px;font-weight:900}.method-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.method-card{display:flex;align-items:center;gap:11px;padding:12px 13px;text-align:left;border:1.5px solid var(--line);background:#fff;border-radius:15px;min-height:76px;cursor:pointer;transition:border-color .18s,box-shadow .18s,transform .18s,background .18s;position:relative;min-width:0}.method-card:hover{border-color:#b9b7f3;transform:translateY(-1px);box-shadow:0 7px 18px rgba(58,53,160,.07)}.method-card.selected{border-color:var(--primary);background:#f8f7ff;box-shadow:0 0 0 3px #5a54e814}.method-logo{width:48px;height:42px;display:grid;place-items:center;border-radius:11px;color:#fff;font-size:13px;font-weight:900;letter-spacing:-.6px;flex:0 0 auto;box-shadow:inset 0 1px 0 #ffffff40}.method-logo.bkash{background:#e2136e}.method-logo.nagad{background:linear-gradient(135deg,#f47a20,#e84828);font-family:system-ui;font-size:17px}.method-logo.rocket{background:#5b2b83;font-size:10px;letter-spacing:.4px}.method-logo.qr{background:#263c5d;font-size:18px}.method-text{display:flex;flex-direction:column;gap:3px;min-width:0}.method-text strong{font-size:13px;font-weight:850}.method-text small{font-size:10px;color:var(--muted);line-height:1.35}.method-check{margin-left:auto;flex:0 0 auto;width:20px;height:20px;border-radius:50%;border:1.5px solid #d8dce7;color:transparent;display:grid;place-items:center;font-size:12px;font-weight:900}.method-card.selected .method-check{background:var(--primary);border-color:var(--primary);color:#fff;animation:checkPop .2s ease-out}@keyframes checkPop{from{transform:scale(.6)}to{transform:scale(1)}}
+.account-area{margin-top:19px;animation:fadeUp .22s ease-out}.account-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.account-choice{border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:13px;text-align:left;cursor:pointer;transition:all .18s;min-width:0}.account-choice:hover{border-color:#b8b5f3}.account-choice.selected{border-color:var(--primary);background:#f8f7ff;box-shadow:0 0 0 3px #5a54e811}.account-choice .type{display:block;color:#69758b;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.08em}.account-choice strong{display:block;margin-top:5px;font-size:14px}.account-choice small{display:block;margin-top:5px;color:#858da0;font-size:10px}.selected-panel{margin-top:16px;padding:17px;border:1px solid #e5e7f7;border-radius:17px;background:linear-gradient(140deg,#fbfbff,#f6f7fc);animation:fadeUp .2s ease-out}.selected-panel[hidden],.account-area[hidden]{display:none}.selected-heading{font-size:14px;font-weight:850;margin:0 0 6px}.instructions{font-size:11px;color:#65718a;line-height:1.55;margin:0 0 13px}.number-row{display:flex;align-items:center;gap:9px;padding:11px 12px;border:1px dashed #c9c9ef;border-radius:12px;background:#fff;margin:12px 0}.number-value{font-size:19px;letter-spacing:.02em;font-weight:900;flex:1;overflow-wrap:anywhere}.copy-btn{border:0;border-radius:9px;background:#efedff;color:#4c46c9;padding:9px 12px;font-size:11px;font-weight:850;cursor:pointer;min-width:76px}.copy-btn.copied{background:#e3f8ef;color:#0b8f65}.qr-wrap{display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px;border-radius:14px;background:#fff;border:1px solid var(--line);margin:12px 0}.qr-image{max-width:240px;width:100%;max-height:240px;object-fit:contain;cursor:zoom-in;border:1px solid #eff1f5;border-radius:10px;background:#fff}.qr-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.subtle-btn{border:1px solid var(--line);background:#fff;color:#4d5870;border-radius:9px;padding:8px 11px;font-size:11px;font-weight:750;cursor:pointer}.provider-select{width:100%;border:1px solid var(--line);border-radius:10px;background:#fff;padding:11px 12px;color:var(--ink);font-size:13px}.field-label{display:block;font-size:11px;color:#46516a;font-weight:800;margin:13px 0 6px}.txn-input{width:100%;padding:13px 14px;border-radius:12px;border:1px solid #dfe3ed;background:#fff;color:var(--ink);outline:none;font-size:15px;letter-spacing:.03em}.txn-input:focus{border-color:var(--primary);box-shadow:0 0 0 3px #5a54e815}.verify-btn{width:100%;border:0;border-radius:13px;padding:15px 18px;background:linear-gradient(110deg,#625cf0,#4944d0);color:#fff;font-size:14px;font-weight:850;cursor:pointer;margin-top:16px;box-shadow:0 9px 20px #514bd62b;transition:transform .15s,opacity .15s}.verify-btn:not(:disabled):active{transform:scale(.99)}.verify-btn:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}.live-status{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);background:#fafbfe;border-radius:13px;padding:12px 13px;margin-top:14px}.live-indicator{width:9px;height:9px;border-radius:50%;background:#99a3b5;flex:0 0 auto;margin-top:4px}.live-status.checking .live-indicator{background:#f1a53a;box-shadow:0 0 0 4px #f1a53a20;animation:pulse 1.2s infinite}.live-status.paid{border-color:#bcebd9;background:#f1fbf7}.live-status.paid .live-indicator{background:#16a778;box-shadow:0 0 0 4px #16a77820}.live-status.error{border-color:#f4d1d7;background:#fff7f8}.live-copy strong{display:block;font-size:11px}.live-copy span{display:block;font-size:10px;color:var(--muted);line-height:1.45;margin-top:3px}.summary-title{font-size:16px;font-weight:850;margin:0 0 16px}.summary-merchant{font-size:12px;font-weight:800;overflow-wrap:anywhere}.summary-description{font-size:10px;color:var(--muted);line-height:1.5;margin-top:5px}.summary-divider{height:1px;background:var(--line);margin:17px 0}.summary-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:8px 0;font-size:11px}.summary-row span{color:var(--muted)}.summary-row strong{text-align:right;max-width:65%;overflow-wrap:anywhere;font-size:11px}.summary-row.amount strong{font-size:17px;color:#3935a9}.summary-status{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:20px;background:#fff7e9;color:#a16615;font-size:9px;font-weight:900;letter-spacing:.04em}.summary-status.paid{background:#e8f8f1;color:#0b8d65}.summary-footer{font-size:10px;color:#858da0;line-height:1.55;margin-top:17px}.notice{border-radius:11px;padding:10px 12px;font-size:11px;line-height:1.5;margin:12px 0;border:1px solid #dce8fa;background:#f4f8ff;color:#315e97}.notice.error{border-color:#f2cdd3;background:#fff6f7;color:#b52c43}.notice.success{border-color:#bfe9d9;background:#f1fbf7;color:#087c59}.notice[hidden]{display:none}.modal{position:fixed;inset:0;z-index:100;background:#111827b8;backdrop-filter:blur(5px);display:none;align-items:center;justify-content:center;padding:18px}.modal.show{display:flex}.modal-card{position:relative;width:min(100%,420px);border-radius:22px;background:#fff;box-shadow:0 22px 80px #0004;padding:26px;text-align:center;animation:modalIn .24s ease-out}.modal-card h2{font-size:21px;margin:14px 0 6px}.modal-card p{font-size:12px;line-height:1.55;color:var(--muted);margin:0}.success-mark{width:78px;height:78px;border-radius:50%;margin:0 auto;display:grid;place-items:center;background:#e4f8f0;color:#0a9b6c;box-shadow:0 0 0 9px #e4f8f055;animation:successPop .55s cubic-bezier(.2,1.5,.4,1)}.success-mark svg{width:39px;height:39px;stroke:currentColor;stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:60;stroke-dashoffset:60;animation:drawCheck .55s .2s ease forwards}@keyframes successPop{from{transform:scale(.3);opacity:.3}to{transform:scale(1);opacity:1}}@keyframes drawCheck{to{stroke-dashoffset:0}}@keyframes modalIn{from{transform:translateY(12px) scale(.98);opacity:0}to{transform:translateY(0) scale(1);opacity:1}}@keyframes fadeUp{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}@keyframes pulse{50%{opacity:.35;transform:scale(.8)}}.modal-actions{display:grid;grid-template-columns:1fr;gap:9px;margin-top:19px}.modal-actions button{border:0;border-radius:11px;padding:13px;font-size:12px;font-weight:850;cursor:pointer}.primary-modal{background:#514bdc;color:#fff}.secondary-modal{background:#f1f3f8;color:#4b566d}.qr-modal-card{max-width:560px;padding:20px}.qr-modal-card img{max-width:100%;max-height:72vh;object-fit:contain}.qr-modal-card .modal-actions{grid-template-columns:1fr 1fr}.footer{text-align:center;color:#969daf;font-size:9px;margin-top:17px}
+@media(min-width:900px){.main-card{padding:30px}.summary-card{padding:25px}.checkout-header{margin-bottom:22px}}
+@media(max-width:760px){body{padding:13px 11px calc(20px + env(safe-area-inset-bottom,0px))}.checkout-header{margin-bottom:12px}.checkout-layout{grid-template-columns:1fr;gap:12px}.summary-card{position:static;order:2;padding:17px}.main-card{padding:18px}.heading-title{font-size:19px}.amount-value{font-size:24px}.footer{margin-top:12px}}
+@media(max-width:390px){.method-grid,.account-grid{grid-template-columns:1fr}.method-card{min-height:68px}.main-card{padding:15px}.merchant-title{font-size:14px}.secure-label{font-size:9px}.amount-box{padding:13px}.amount-value{font-size:22px}.card-heading{margin-bottom:13px}}
+@media(max-height:620px) and (min-width:761px){body{padding-top:12px;padding-bottom:12px}.summary-card{position:static}.checkout-layout{align-items:start}.main-card{padding:18px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 </style>
 </head>
 <body>
-<div id="sp-wrapper"><div class="sp-box">
-  <div class="sp-header">
-    <div class="sp-topbar"><span style="font-size:10px;font-weight:800;letter-spacing:1.5px;color:#94a3b8">SECURE CHECKOUT</span><button type="button" class="sp-cancel-btn" id="openCancelModal" aria-label="Cancel payment">×</button></div>
-    <div class="sp-brand">
-      <?php if ($logo !== ''): ?><img class="sp-brand-logo" src="<?=h($logo)?>" alt="<?=h($brand)?>" referrerpolicy="no-referrer"><?php else: ?><div class="sp-brand-mark">PAY</div><?php endif; ?>
-      <h3><?=h($brand)?></h3>
+<div id="checkout-root">
+  <header class="checkout-header">
+    <div class="brand-lockup">
+      <?php if ($logo !== ''): ?><img class="merchant-logo" src="<?=h($logo)?>" alt="<?=h($brand)?>" referrerpolicy="no-referrer"><?php else: ?><div class="merchant-mark">PAY</div><?php endif; ?>
+      <div><div class="merchant-title"><?=h($brand)?></div><div class="eyebrow" style="margin-top:4px">Secure payment checkout</div></div>
     </div>
-    <div class="sp-header-tabs">
-      <button type="button" class="sp-htab active" data-target="sp-mobile_banking"><span>▦</span><span>Payment</span></button>
-      <button type="button" class="sp-htab" data-target="sp-brand-details"><span>ⓘ</span><span>Details</span></button>
-    </div>
-  </div>
-  <div class="sp-menu-wrapper"><div class="sp-menu"><button type="button" class="sp-mbtn active" data-target="sp-mobile_banking">Mobile Banking</button></div></div>
-  <?php if ($initialNotice !== ''): ?><div class="sp-notice <?= $status==='paid'?'success':(($error!==''||in_array($status,['expired','cancelled'],true))?'error':'') ?>" id="pageNotice"><?=h($initialNotice)?></div><?php else: ?><div class="sp-notice" id="pageNotice" hidden></div><?php endif; ?>
-  <div class="sp-content">
-    <div class="sp-tab-content active" id="sp-mobile_banking">
-      <p class="sp-intro">Choose a payment account below. Send the exact amount, then enter your transaction ID for automatic verification.</p>
-      <?php if ($record): ?><div class="sp-amount-summary"><span>AMOUNT TO PAY · BDT</span><strong><?=h(money($amount))?></strong></div><?php endif; ?>
-      <?php if ($options): ?><div class="sp-grid" id="paymentGrid">
-        <?php foreach ($options as $option): if (!is_array($option)) continue; ?>
-          <button type="button" class="sp-card" data-account-id="<?=h((string)$option['id'])?>">
-            <span class="method-name"><?=h((string)$option['method_name'])?></span>
-            <span class="account-name"><?=h((string)$option['label'])?></span>
-            <span class="sp-ribbon"><?=h((string)$option['label'])?></span>
+    <div class="secure-label"><span class="secure-dot"></span><span>SECURE CHECKOUT</span></div>
+  </header>
+  <div class="checkout-layout">
+    <main class="checkout-card main-card">
+      <div class="card-heading"><div><div class="eyebrow">PAYMENT</div><h1 class="heading-title">Choose how to pay</h1></div><button type="button" class="cancel-btn" id="openCancel" aria-label="Cancel payment">×</button></div>
+      <div class="amount-box"><div><div class="amount-caption">Total amount · BDT</div><div class="eyebrow" style="margin-top:5px">Exact amount only</div></div><div class="amount-value">৳<?=h(money($amount))?></div></div>
+      <?php if ($initialNotice !== ''): ?><div class="notice <?=in_array($status,['expired','cancelled'],true)||$error!==''?'error':($status==='paid'?'success':'') ?>" id="pageNotice"><?=h($initialNotice)?></div><?php else: ?><div class="notice" id="pageNotice" hidden></div><?php endif; ?>
+      <div class="step-title"><span class="step-number">1</span> Select payment method</div>
+      <div class="method-grid" id="methodGrid">
+        <?php foreach ($availableMethods as $method=>$unused): $meta=$providerMeta[$method]; ?>
+          <button type="button" class="method-card" data-method="<?=h($method)?>">
+            <span class="method-logo <?=h($meta['class'])?>"><?=h($meta['logo'])?></span>
+            <span class="method-text"><strong><?=h($meta['name'])?></strong><small><?=h($meta['sub'])?></small></span>
+            <span class="method-check">✓</span>
           </button>
         <?php endforeach; ?>
-      </div><?php else: ?><div class="sp-notice error">No payment account is available right now.</div><?php endif; ?>
-      <div class="sp-selected" id="selectedAccount">
-        <h4 id="selectedTitle">Selected payment account</h4>
-        <p class="sp-instruction" id="paymentInstruction"><?=h((string)($snapshot['payment_note'] ?? 'Send the exact amount shown below.'))?></p>
-        <div class="sp-number-row" id="recipientNumberRow"><span class="sp-number" id="recipientNumber"></span><button type="button" class="sp-copy" id="copyNumber">Copy</button></div>
-        <div class="sp-qr-panel" id="qrPanel" hidden>
-          <a id="qrOpen" href="#" target="_blank" rel="noopener noreferrer"><img id="qrImage" alt="Acquirer-issued Bangla QR code"></a>
-          <div class="sp-qr-merchant" id="qrMerchantName"></div>
-          <p class="sp-instruction">Open your bKash, Nagad or Rocket app and scan this QR or upload its image if your app supports it. Confirm the merchant name and enter the exact checkout amount.</p>
-          <div class="sp-form"><label for="qrProvider">Which app did you use to pay?</label><select id="qrProvider"><option value="">Select payment app</option><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="rocket">Rocket</option></select></div>
-        </div>
-        <p class="sp-instruction" id="amountInstruction">Pay exactly <b><?=h(money($amount))?></b> to the number above. Use the selected account type.</p>
-        <div class="sp-form">
-          <label for="txnId">Transaction ID (TrxID)</label><input id="txnId" type="text" maxlength="100" placeholder="Enter transaction ID" autocomplete="off" required>
+      </div>
+      <?php if (!$availableMethods): ?><div class="notice error">No payment method is available for this payment link. Contact the merchant.</div><?php endif; ?>
+      <div class="account-area" id="accountArea" hidden>
+        <div class="step-title"><span class="step-number">2</span> Select account type</div>
+        <div class="account-grid" id="accountGrid">
+          <?php foreach ($options as $option): if (!is_array($option)) continue; $method=(string)($option['method']??''); $isQr=$method==='bangla_qr'; $number=(string)($option['number']??''); $last4=$number!==''?substr(preg_replace('/\D/','',$number),-4):''; ?>
+            <button type="button" class="account-choice" data-method="<?=h($method)?>" data-account-id="<?=h((string)$option['id'])?>">
+              <span class="type"><?=$isQr?'QR payment':h(ucfirst((string)($option['account_type']??'account')))?></span>
+              <strong><?=$isQr?'Scan Bangla QR':h(ucfirst((string)($option['account_type']??'account')) . ' account')?></strong>
+              <small><?=$isQr?'Static merchant QR':($last4!==''?'Account ending •••• '.h($last4):'Choose this receiving account')?></small>
+            </button>
+          <?php endforeach; ?>
         </div>
       </div>
-    </div>
-    <div class="sp-tab-content" id="sp-brand-details"><div class="sp-details-box">
-      <h4>Transaction Details</h4><table class="sp-table">
-        <tr><th>Order ID</th><td><?=h((string)($record['order_id'] ?? $record['invoice_id'] ?? '—'))?></td></tr>
-        <?php if ($customerName !== ''): ?><tr><th>Name</th><td><?=h($customerName)?></td></tr><?php endif; ?>
-        <?php if ($externalUserId !== ''): ?><tr><th>User ID</th><td><?=h($externalUserId)?></td></tr><?php endif; ?>
-        <tr><th>Amount</th><td><?=h(money($amount))?></td></tr><tr><th>Currency</th><td>BDT</td></tr>
-        <tr><th>Status</th><td id="detailStatus"><?=h(strtoupper($status))?></td></tr>
-        <tr><th>Expires</th><td><?=!empty($record['expires_at'])?h(date('d M Y, H:i',(int)$record['expires_at'])):'—'?></td></tr>
-        <?php if (!empty($record['verified_txn_id'])): ?><tr><th>TrxID</th><td><?=h((string)$record['verified_txn_id'])?></td></tr><?php endif; ?>
-      </table>
-    </div></div>
+      <section class="selected-panel" id="selectedPanel" hidden>
+        <div class="step-title" style="margin:0 0 10px"><span class="step-number">3</span> Complete your payment</div>
+        <h2 class="selected-heading" id="selectedTitle">Selected account</h2>
+        <p class="instructions" id="paymentInstruction"><?=h((string)($snapshot['payment_note'] ?? 'Send the exact amount shown above.'))?></p>
+        <div class="number-row" id="recipientNumberRow" hidden><span class="number-value" id="recipientNumber"></span><button type="button" class="copy-btn" id="copyNumber">Copy number</button></div>
+        <div class="qr-wrap" id="qrWrap" hidden>
+          <img id="qrImage" class="qr-image" alt="Merchant payment QR code" loading="eager">
+          <div class="summary-merchant" id="qrMerchantName"></div>
+          <div class="qr-actions"><button type="button" class="subtle-btn" id="zoomQr">Zoom QR</button><button type="button" class="subtle-btn" id="saveQr">Save image</button></div>
+          <label class="field-label" for="qrProvider" style="width:100%;text-align:left">Which app did you use to scan?</label>
+          <select class="provider-select" id="qrProvider"><option value="">Select payment app</option><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="rocket">Rocket</option></select>
+        </div>
+        <p class="instructions" id="amountInstruction">Pay exactly ৳<?=h(money($amount))?> to the selected account.</p>
+        <label class="field-label" for="txnId">Transaction ID (TrxID)</label>
+        <input class="txn-input" id="txnId" type="text" maxlength="100" placeholder="Enter transaction ID" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button type="button" class="verify-btn" id="verifyPayment" <?=($status!=='open'||!$options)?'disabled':''?>>I Have Paid · Verify Transaction</button>
+        <div class="live-status" id="liveStatus" aria-live="polite"><span class="live-indicator"></span><div class="live-copy"><strong id="liveTitle">Waiting for payment details</strong><span id="liveMessage">Choose a method and account, then enter your transaction ID.</span></div></div>
+      </section>
+      <?php if ($status==='paid'): ?><div class="live-status paid" style="margin-top:16px"><span class="live-indicator"></span><div class="live-copy"><strong>Payment already confirmed</strong><span>The server has recorded this payment as paid.</span></div></div><?php endif; ?>
+      <div class="footer">Payment confirmation is based on matched incoming transaction records.</div>
+    </main>
+    <aside class="checkout-card summary-card">
+      <h2 class="summary-title">Order summary</h2>
+      <div class="summary-merchant"><?=h($brand)?></div>
+      <?php if ($description !== ''): ?><div class="summary-description"><?=h($description)?></div><?php endif; ?>
+      <div class="summary-divider"></div>
+      <div class="summary-row"><span>Order ID</span><strong><?=h($orderId!==''?$orderId:'—')?></strong></div>
+      <?php if ($customerName!==''): ?><div class="summary-row"><span>Customer</span><strong><?=h($customerName)?></strong></div><?php endif; ?>
+      <?php if ($externalUserId!==''): ?><div class="summary-row"><span>User ID</span><strong><?=h($externalUserId)?></strong></div><?php endif; ?>
+      <div class="summary-row amount"><span>Total</span><strong>৳<?=h(money($amount))?></strong></div>
+      <div class="summary-divider"></div>
+      <div class="summary-row"><span>Payment status</span><strong><span class="summary-status <?= $status==='paid'?'paid':'' ?>" id="summaryStatus"><?=h(strtoupper($status))?></span></strong></div>
+      <div class="summary-row"><span>Expires</span><strong id="expiryText" data-expires="<?=h((string)$expiresAt)?>"><?=$expiresAt>0?h(date('d M Y, H:i',(int)$expiresAt)):'—'?></strong></div>
+      <?php if (!empty($record['verified_txn_id'])): ?><div class="summary-row"><span>TxnID</span><strong><?=h((string)$record['verified_txn_id'])?></strong></div><?php endif; ?>
+      <div class="summary-footer">Do not close this page until the payment status is confirmed. A return to the merchant website is allowed only after the gateway confirms <strong>PAID</strong>.</div>
+    </aside>
   </div>
-  <button type="button" class="sp-pay-btn" id="verifyPayment" <?=($status!=='open'||!$options)?'disabled':''?>>I Have Paid · Verify Payment</button>
-  <div class="sp-footer">Secure server-side payment verification · BDT</div>
-  <div class="sp-modal-overlay" id="cancelModalOverlay"><div class="sp-modal"><h3>Cancel Payment?</h3><p>Are you sure you want to cancel this checkout session?</p><div class="sp-modal-actions"><button type="button" class="sp-btn-keep" id="btnKeepPayment">Continue</button><button type="button" class="sp-btn-cancel-pay" id="btnConfirmCancel">Yes, Cancel</button></div></div></div>
-  <div class="sp-redirect-overlay" id="redirectOverlay"><div class="sp-modal"><div class="sp-spinner"></div><h3 id="overlayTitle">Checking payment</h3><p id="overlayMessage">Your payment is being checked against the registered transaction records.</p><button type="button" class="sp-btn-keep" id="btnCancelRedirect" style="width:100%;margin-top:12px">Close</button></div></div>
-</div></div>
-<?php if ($returnLink !== ''): ?><a id="returnLink" href="<?=h($returnLink)?>" hidden rel="noopener noreferrer">Return to merchant</a><?php endif; ?>
+</div>
+<div class="modal" id="cancelModal"><div class="modal-card"><h2>Cancel this payment?</h2><p>The payment session will be cancelled only if the gateway has not already marked it as paid.</p><div class="modal-actions"><button class="secondary-modal" type="button" id="keepPayment">Continue payment</button><button class="primary-modal" type="button" id="confirmCancel" style="background:#c83e56">Cancel session</button></div></div></div>
+<div class="modal" id="successModal" role="dialog" aria-modal="true" aria-labelledby="successTitle"><div class="modal-card"><div class="success-mark"><svg viewBox="0 0 48 48"><path d="M10 25l9 9L38 14"/></svg></div><h2 id="successTitle">Payment successful</h2><p id="successMessage">The gateway has confirmed your payment.</p><div class="modal-actions"><button class="primary-modal" type="button" id="continueMerchant" <?= $returnLink===''?'hidden':'' ?>>Continue to merchant</button><button class="secondary-modal" type="button" id="closeSuccess" <?= $returnLink!==''?'hidden':'' ?>>Done</button></div></div></div>
+<div class="modal" id="qrModal" role="dialog" aria-modal="true" aria-label="Zoomed payment QR"><div class="modal-card qr-modal-card"><img id="qrZoomImage" alt="Zoomed merchant payment QR"><div class="modal-actions"><button type="button" class="secondary-modal" id="closeQr">Close</button><button type="button" class="primary-modal" id="saveQrLarge">Save QR image</button></div></div></div>
 <script>
 (function(){
-  'use strict';
-  var sessionId = <?=json_encode($token, JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
-  var cancelLink = <?=json_encode($cancelLink, JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
-  var returnLinkUrl = <?=json_encode($returnLink, JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
-  var options = <?=$optionsJson?>;
-  var initialStatus = <?=json_encode($status, JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
-  var selected = null;
-  var grid = document.getElementById('paymentGrid');
-  var box = document.getElementById('selectedAccount');
-  var verifyButton = document.getElementById('verifyPayment');
-  var notice = document.getElementById('pageNotice');
-  var overlay = document.getElementById('redirectOverlay');
-  function showNotice(message, kind){
-    notice.hidden = false; notice.className = 'sp-notice' + (kind ? ' '+kind : ''); notice.textContent = message;
-  }
-  function returnToMerchant(){if(returnLinkUrl){setTimeout(function(){window.location.assign(returnLinkUrl);},1500);}}
-  function setTab(id){
-    document.querySelectorAll('.sp-mbtn,.sp-htab').forEach(function(el){el.classList.toggle('active',el.getAttribute('data-target')===id);});
-    document.querySelectorAll('.sp-tab-content').forEach(function(el){el.classList.toggle('active',el.id===id);});
-  }
-  document.querySelectorAll('.sp-mbtn,.sp-htab').forEach(function(el){el.addEventListener('click',function(){setTab(el.getAttribute('data-target'));});});
-  var numberRow=document.getElementById('recipientNumberRow');
-  var qrPanel=document.getElementById('qrPanel');
-  var qrImage=document.getElementById('qrImage');
-  var qrOpen=document.getElementById('qrOpen');
-  var qrProvider=document.getElementById('qrProvider');
-  var amountInstruction=document.getElementById('amountInstruction');
-  var defaultPaymentNote=<?=json_encode((string)($snapshot['payment_note'] ?? 'Send the exact amount shown below.'), JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
-  if(grid){grid.addEventListener('click',function(event){
-    var card=event.target.closest('[data-account-id]');if(!card)return;
-    selected=options.find(function(item){return item.id===card.getAttribute('data-account-id');})||null;if(!selected)return;
-    var isQr=selected.id==='bangla_qr';
-    grid.querySelectorAll('.sp-card').forEach(function(el){el.classList.toggle('selected',el===card);});
-    document.getElementById('selectedTitle').textContent=selected.method_name+' · '+selected.label;
-    document.getElementById('paymentInstruction').textContent=selected.instructions||defaultPaymentNote;
-    numberRow.hidden=isQr;qrPanel.hidden=!isQr;
-    document.getElementById('recipientNumber').textContent=selected.number||'';
-    if(isQr){
-      qrImage.src=selected.qr_image_url;qrOpen.href=selected.qr_image_url;
-      document.getElementById('qrMerchantName').textContent=selected.qr_merchant_name||'Confirm the merchant name in your payment app';
-      amountInstruction.textContent='Enter exactly <?=h(money($amount))?> in your bank/MFS app after scanning the Static Bangla QR.';
-      if(qrProvider)qrProvider.value='';
-    }else{
-      amountInstruction.textContent='Pay exactly <?=h(money($amount))?> to the number above. Use the selected account type.';
-    }
-    box.classList.add('show');
-    showNotice(isQr?'Scan or upload the QR image in your payment app, enter the exact amount, then verify with the QR transaction ID.':'Payment account selected. Send the exact amount, then enter your transaction ID.','');
-  });}
-  var copy=document.getElementById('copyNumber');if(copy)copy.addEventListener('click',function(){if(!selected||selected.id==='bangla_qr')return;var value=selected.number;if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(value).then(function(){copy.textContent='Copied';setTimeout(function(){copy.textContent='Copy';},1200);}).catch(function(){showNotice('Copy was blocked by the browser. Please copy the number manually.','error');});}else{showNotice('Please copy the recipient number manually.','error');}});
-  var cancelOverlay=document.getElementById('cancelModalOverlay');document.getElementById('openCancelModal').addEventListener('click',function(){cancelOverlay.classList.add('show');});document.getElementById('btnKeepPayment').addEventListener('click',function(){cancelOverlay.classList.remove('show');});
-  document.getElementById('btnConfirmCancel').addEventListener('click',function(){fetch('/api/checkout/cancel',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({session_id:sessionId})}).then(function(r){return r.json();}).then(function(data){cancelOverlay.classList.remove('show');if(data.ok){showNotice('This payment session has been cancelled.','error');verifyButton.disabled=true;document.getElementById('detailStatus').textContent='CANCELLED';if(cancelLink){window.location.assign(cancelLink);}}else showNotice(data.message||'Could not cancel this session.','error');}).catch(function(){showNotice('Network error while cancelling this payment.','error');});});
-  document.getElementById('btnCancelRedirect').addEventListener('click',function(){overlay.classList.remove('active');});
-  if(verifyButton){verifyButton.addEventListener('click',function(){
-    if(!selected){showNotice('Choose a payment account first.','error');return;}
-    var txn=(document.getElementById('txnId').value||'').trim().toUpperCase();
-    if(!txn){showNotice('Enter the transaction ID from your payment receipt.','error');return;}
-    var payload={session_id:sessionId,account_id:selected.id,txn_id:txn};
-    if(selected.id==='bangla_qr'){
-      if(!qrProvider||!qrProvider.value){showNotice('Select the bank/MFS app used to pay this Bangla QR.','error');return;}
-      payload.qr_provider=qrProvider.value;
-    }
-    verifyButton.disabled=true;overlay.classList.add('active');
-    document.getElementById('overlayTitle').textContent='Checking payment';
-    document.getElementById('overlayMessage').textContent='Matching the TxnID, selected provider, exact amount and incoming payment SMS.';
-    fetch('/api/checkout/verify',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(payload)})
-      .then(function(response){return response.json().then(function(data){return {status:response.status,data:data};});})
-      .then(function(result){overlay.classList.remove('active');var data=result.data||{};
-        if(data.status===true&&data.result==='success'){
-          showNotice('Payment verified successfully. Your payment is confirmed.','success');
-          document.getElementById('detailStatus').textContent='PAID';verifyButton.textContent='Payment Verified';verifyButton.disabled=true;
-          var ret=document.getElementById('returnLink');if(ret){ret.hidden=false;ret.style.display='block';ret.style.textAlign='center';ret.style.margin='0 15px 12px';ret.style.color='#be123c';ret.style.fontWeight='800';}
-          returnToMerchant();
-        }else{
-          var msg=data.message||'Payment could not be verified.';
-          if(data.result==='not_found')msg='Transaction not found yet. Confirm the TxnID and try again after the SMS sync reaches the server.';
-          if(data.result==='duplicate')msg='This transaction has already been used for another successful verification.';
-          showNotice(msg,'error');
-          if(['paid','expired','cancelled','verifying','processing'].indexOf(String(data.result||''))>=0)verifyButton.disabled=true;else verifyButton.disabled=false;
-        }
-      }).catch(function(){overlay.classList.remove('active');showNotice('Network or server error. Please try again.','error');verifyButton.disabled=false;});
-  });}
-  if(initialStatus==='paid'){verifyButton.textContent='Payment Verified';verifyButton.disabled=true;var ret=document.getElementById('returnLink');if(ret){ret.hidden=false;ret.style.display='block';ret.style.textAlign='center';ret.style.margin='0 15px 12px';ret.style.color='#be123c';ret.style.fontWeight='800';}returnToMerchant();}
-  if(initialStatus!=='open')verifyButton.disabled=true;
+'use strict';
+var sessionId=<?=json_encode($token,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
+var options=<?=$optionsJson?>;
+var initialStatus=<?=json_encode($status,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
+var returnLinkUrl=<?=json_encode($returnLink,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
+var cancelLink=<?=json_encode($cancelLink,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
+var methodGrid=document.getElementById('methodGrid'),accountArea=document.getElementById('accountArea'),selectedPanel=document.getElementById('selectedPanel');
+var accountButtons=[].slice.call(document.querySelectorAll('.account-choice'));
+var verifyButton=document.getElementById('verifyPayment'),notice=document.getElementById('pageNotice');
+var selectedMethod='',selected=null,pollTimer=null,pollCount=0,polling=false,statusOnlyRetry=false,paidShown=false,expiresAt=Number((document.getElementById('expiryText')||{}).dataset&&document.getElementById('expiryText').dataset.expires||0);
+var optionMap={};options.forEach(function(o){optionMap[o.id]=o;});
+var statusUrl='/api/checkout/public-status?session_id='+encodeURIComponent(sessionId);
+function showNotice(message,kind){notice.hidden=false;notice.className='notice'+(kind?' '+kind:'');notice.textContent=message;}
+function setLive(title,message,kind){var el=document.getElementById('liveStatus');el.className='live-status'+(kind?' '+kind:'');document.getElementById('liveTitle').textContent=title;document.getElementById('liveMessage').textContent=message;}
+function setSummaryStatus(value){var el=document.getElementById('summaryStatus');if(el){el.textContent=String(value||'UNKNOWN').toUpperCase();el.className='summary-status'+(value==='paid'?' paid':'');}var detail=document.getElementById('detailStatus');if(detail)detail.textContent=String(value||'UNKNOWN').toUpperCase();}
+function copyValue(value,button){var finish=function(){if(button){var old=button.textContent;button.textContent='Copied ✓';button.classList.add('copied');setTimeout(function(){button.textContent=old;button.classList.remove('copied');},1500);}showNotice('Copied to clipboard.','success');};
+ if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(value).then(finish).catch(function(){fallback();});}else fallback();
+ function fallback(){var input=document.createElement('textarea');input.value=value;input.setAttribute('readonly','');input.style.position='fixed';input.style.opacity='0';document.body.appendChild(input);input.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}document.body.removeChild(input);if(ok)finish();else showNotice('Copy was blocked. Select and copy the number manually.','error');}}
+function selectMethod(method){selectedMethod=method;selected=null;selectedPanel.hidden=true;accountArea.hidden=false;accountButtons.forEach(function(btn){var visible=btn.getAttribute('data-method')===method;btn.hidden=!visible;btn.classList.remove('selected');});methodGrid.querySelectorAll('.method-card').forEach(function(btn){btn.classList.toggle('selected',btn.getAttribute('data-method')===method);});var first=accountButtons.find(function(btn){return btn.getAttribute('data-method')===method;});if(first){setLive('Choose your receiving account','Select Personal or Agent. The selected account number will appear below.','');}else{accountArea.hidden=true;setLive('No active account','This payment method has no configured receiving account. Choose another method.','error');}}
+function selectAccount(accountId,button){selected=optionMap[accountId]||null;if(!selected)return;accountButtons.forEach(function(btn){btn.classList.toggle('selected',btn===button);});selectedPanel.hidden=false;
+ var isQr=selected.method==='bangla_qr';
+ document.getElementById('selectedTitle').textContent=selected.method_name+' · '+(isQr?'Bangla QR':String(selected.account_type||'').toUpperCase());
+ document.getElementById('paymentInstruction').textContent=selected.instructions||<?=json_encode((string)($snapshot['payment_note']??'Send the exact amount shown above.'),JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
+ var numberRow=document.getElementById('recipientNumberRow'),qrWrap=document.getElementById('qrWrap');numberRow.hidden=isQr;qrWrap.hidden=!isQr;
+ if(isQr){var img=document.getElementById('qrImage');img.src=selected.qr_image_url;img.dataset.qrUrl=selected.qr_image_url;document.getElementById('qrMerchantName').textContent=selected.qr_merchant_name||'Confirm the merchant name in your payment app';document.getElementById('amountInstruction').textContent='Enter exactly ৳<?=h(money($amount))?> after scanning this merchant QR.';document.getElementById('qrProvider').value='';}
+ else{document.getElementById('recipientNumber').textContent=selected.number||'';document.getElementById('amountInstruction').textContent='Send exactly ৳<?=h(money($amount))?> to this '+String(selected.account_type||'').toUpperCase()+' account.';}
+ document.getElementById('txnId').focus({preventScroll:true});setLive('Payment account selected','Send the exact amount, then enter the transaction ID from your successful receipt.','');
+}
+if(methodGrid){methodGrid.addEventListener('click',function(event){var button=event.target.closest('[data-method]');if(button)selectMethod(button.getAttribute('data-method'));});}
+accountButtons.forEach(function(button){button.addEventListener('click',function(){selectAccount(button.getAttribute('data-account-id'),button);});});
+var copyButton=document.getElementById('copyNumber');if(copyButton)copyButton.addEventListener('click',function(){if(selected&&!selected.qr_image_url)copyValue(String(selected.number||''),copyButton);});
+function statusRequest(){return fetch(statusUrl,{method:'GET',cache:'no-store',headers:{'Accept':'application/json'}}).then(function(response){return response.json().then(function(data){return {http:response.status,data:data||{}};});});}
+function stopPolling(){polling=false;if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}}
+function pauseStatusPolling(){stopPolling();if(paidShown)return;statusOnlyRetry=true;verifyButton.disabled=false;verifyButton.textContent='Check Status Again';setLive('Still waiting for payment confirmation','The gateway has not returned a final status yet. Tap Check Status Again to safely check the server again.','checking');}
+function confirmPaidAndReturn(){if(!returnLinkUrl)return;statusRequest().then(function(result){if(result.http===200&&result.data.status==='paid'){window.location.assign(returnLinkUrl);}else{setLive('Payment confirmed','Merchant return is paused until the server status is confirmed as PAID.','paid');}}).catch(function(){setLive('Payment confirmed','Could not re-check server status yet. Use Continue to merchant to retry; the page will not redirect until PAID is confirmed.','paid');});}
+function showPaid(data){if(paidShown)return;paidShown=true;statusOnlyRetry=false;stopPolling();verifyButton.disabled=true;verifyButton.textContent='Payment Verified ✓';setSummaryStatus('paid');setLive('Payment successful','The gateway confirmed the amount and transaction ID.','paid');showNotice('Payment verified successfully.','success');var msg='Order '+(data&&data.order_id?data.order_id:'')+' has been confirmed.';if(data&&data.txn_id)msg+=' Transaction ID: '+data.txn_id+'.';document.getElementById('successMessage').textContent=msg;document.getElementById('successModal').classList.add('show');if(returnLinkUrl){setTimeout(confirmPaidAndReturn,2400);}}
+function handleStatus(data){if(!data||!data.status)return false;setSummaryStatus(data.status);if(data.status==='paid'){showPaid(data);return true;}if(data.status==='expired'||data.status==='cancelled'){stopPolling();statusOnlyRetry=false;verifyButton.disabled=true;setLive(data.status==='expired'?'Payment link expired':'Payment cancelled','This payment session is no longer available.','error');return true;}if(data.status==='verifying'||data.status==='processing'){setLive('Verifying transaction','Matching the TxnID, provider, amount and incoming SMS record.','checking');return false;}return false;}
+function startPolling(maxSeconds){stopPolling();polling=true;statusOnlyRetry=false;pollCount=0;var max=Math.max(1,Math.ceil((maxSeconds||60)/2.5));var tick=function(){if(!polling)return;pollCount++;statusRequest().then(function(result){if(result.http===200){var done=handleStatus(result.data);if(done)stopPolling();}else if(result.http===429){setLive('Checking status','The status endpoint is rate-limiting repeated checks. Retrying shortly.','checking');}else if(result.http>=500){setLive('Connection interrupted','The gateway status service is temporarily unavailable. We will retry.','checking');}}).catch(function(){setLive('Reconnecting','Waiting for the gateway status service to respond.','checking');}).finally(function(){if(!polling)return;if(pollCount>=max){pauseStatusPolling();return;}pollTimer=setTimeout(tick,2500);});};tick();}
+function saveQr(url){if(!url)return;var filename='payment-qr-'+String(<?=json_encode($orderId,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>||'checkout').replace(/[^a-z0-9_-]/gi,'-')+'.png';fetch(url,{mode:'cors',credentials:'omit',cache:'no-store'}).then(function(response){if(!response.ok)throw new Error('QR download failed');return response.blob();}).then(function(blob){var objectUrl=URL.createObjectURL(blob);var a=document.createElement('a');a.href=objectUrl;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(objectUrl);},1500);showNotice('QR image saved.','success');}).catch(function(){window.open(url,'_blank','noopener');showNotice('The QR host blocked direct download. The image was opened in a new tab; use your browser Save image option.','error');});}
+var qrImage=document.getElementById('qrImage'),qrModal=document.getElementById('qrModal');
+function openQr(){if(!qrImage.src)return;document.getElementById('qrZoomImage').src=qrImage.src;qrModal.classList.add('show');}
+document.getElementById('zoomQr').addEventListener('click',openQr);qrImage.addEventListener('click',openQr);document.getElementById('closeQr').addEventListener('click',function(){qrModal.classList.remove('show');});
+document.getElementById('saveQr').addEventListener('click',function(){saveQr(qrImage.dataset.qrUrl||qrImage.src);});document.getElementById('saveQrLarge').addEventListener('click',function(){saveQr(qrImage.dataset.qrUrl||qrImage.src);});
+document.getElementById('openCancel').addEventListener('click',function(){document.getElementById('cancelModal').classList.add('show');});document.getElementById('keepPayment').addEventListener('click',function(){document.getElementById('cancelModal').classList.remove('show');});
+document.getElementById('confirmCancel').addEventListener('click',function(){var b=this;b.disabled=true;fetch('/api/checkout/cancel',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({session_id:sessionId})}).then(function(r){return r.json().then(function(d){return {http:r.status,data:d||{}};});}).then(function(r){document.getElementById('cancelModal').classList.remove('show');if(r.data.ok){setSummaryStatus('cancelled');verifyButton.disabled=true;showNotice('This payment session has been cancelled.','error');setLive('Payment cancelled','The gateway marked this session as cancelled.','error');if(cancelLink)window.location.assign(cancelLink);}else{showNotice(r.data.message||'Could not cancel this payment.','error');} }).catch(function(){showNotice('Network error while cancelling this payment.','error');}).finally(function(){b.disabled=false;});});
+verifyButton.addEventListener('click',function(){if(paidShown)return;if(statusOnlyRetry){statusOnlyRetry=false;verifyButton.disabled=true;verifyButton.textContent='Checking Status…';setLive('Checking payment status','Rechecking the saved server-side session. No second payment request will be created.','checking');startPolling(90);return;}if(!selected){showNotice('Select a payment account first.','error');return;}var txn=(document.getElementById('txnId').value||'').trim().toUpperCase();if(!/^[A-Z0-9_-]{4,100}$/.test(txn)){showNotice('Enter a valid transaction ID from your payment receipt.','error');return;}var payload={session_id:sessionId,account_id:selected.id,txn_id:txn};if(selected.method==='bangla_qr'){var provider=document.getElementById('qrProvider').value;if(!provider){showNotice('Choose the app used to pay this QR.','error');return;}payload.qr_provider=provider;}
+ verifyButton.disabled=true;setLive('Checking your transaction','Sending a secure verification request to the gateway.','checking');startPolling(55);
+ fetch('/api/checkout/verify',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(payload)}).then(function(response){return response.json().then(function(data){return {http:response.status,data:data||{}};});}).then(function(result){var data=result.data;if(data.status===true&&data.result==='success'){statusRequest().then(function(r){if(r.http===200&&r.data.status==='paid')showPaid(r.data);else{setLive('Verifying final status','Transaction matched. Waiting for the session record to confirm PAID.','checking');startPolling(35);}}).catch(function(){setLive('Verifying final status','Transaction matched. Waiting for the server to confirm PAID before returning.','checking');startPolling(35);});return;}
+ if(['paid','expired','cancelled','processing','verifying'].indexOf(String(data.result||''))>=0){setLive(data.result==='paid'?'Payment successful':'Verification in progress',data.message||'Checking the latest payment status.','checking');startPolling(55);return;}
+ var msg=data.message||'The gateway could not verify this transaction yet.';if(data.result==='not_found')msg='Transaction not found yet. Check the TxnID and wait until the collector SMS has synced.';if(data.result==='duplicate')msg='This transaction ID has already been used for another successful payment.';showNotice(msg,'error');setLive(data.result==='not_found'?'Transaction not found yet':'Verification not completed',msg,'error');stopPolling();verifyButton.disabled=false;
+ }).catch(function(){stopPolling();showNotice('Network/server error. Check your connection and retry.','error');setLive('Verification interrupted','The request did not receive a valid response. The payment has not been marked paid by this page.','error');verifyButton.disabled=false;});
+});
+document.getElementById('continueMerchant').addEventListener('click',confirmPaidAndReturn);document.getElementById('closeSuccess').addEventListener('click',function(){document.getElementById('successModal').classList.remove('show');});
+if(expiresAt>0){var expiryNode=document.getElementById('expiryText');function updateExpiry(){var left=expiresAt-Math.floor(Date.now()/1000);if(left<=0){expiryNode.textContent='Expired';if(initialStatus==='open'){setSummaryStatus('expired');verifyButton.disabled=true;}return;}var m=Math.floor(left/60),s=left%60;expiryNode.textContent=m+'m '+String(s).padStart(2,'0')+'s left';}updateExpiry();setInterval(updateExpiry,1000);}
+if(initialStatus==='paid'){verifyButton.disabled=true;verifyButton.textContent='Payment Verified ✓';setLive('Checking paid status','Confirming the saved paid status before merchant return.','checking');statusRequest().then(function(r){if(r.http===200&&r.data.status==='paid')showPaid(r.data);else{setLive('Payment status needs confirmation','The gateway did not confirm PAID yet. No merchant redirect was made. Rechecking the server status.','error');startPolling(90);}}).catch(function(){setLive('Payment status needs confirmation','Could not confirm the paid state from the server. No merchant redirect was made. Rechecking the server status.','error');startPolling(90);});}
+else if(initialStatus==='verifying'){setLive('Verification in progress','We are checking the current server-side verification status.','checking');startPolling(90);}
+else if(initialStatus==='expired'||initialStatus==='cancelled'){verifyButton.disabled=true;}
 })();
 </script>
 </body></html>

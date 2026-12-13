@@ -1,70 +1,310 @@
 {
   "info": {
-    "name": "Payment Gateway Geteway API v4.8.2",
-    "description": "First-party Firebase-backed hosted checkout and merchant API. Keep PBM and webhook secrets in Postman local/current values only. Do not export real credentials.",
+    "name": "Payment Gateway Geteway API v4.8.3",
+    "description": "First-party Firebase-backed hosted checkout. Includes a safe PBM-authenticated dry-run request; dry-run does not create a payment session or index (normal rate-limit counters may update). Keep all secrets in local/current values only.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
-    {"key": "baseUrl", "value": "https://payment-gateway.go.altare.global"},
-    {"key": "pbmKey", "value": "PBM_REPLACE_WITH_YOUR_OWN_KEY"},
-    {"key": "webhookDispatchSecret", "value": "REPLACE_WITH_OPTIONAL_DISPATCH_SECRET"},
-    {"key": "orderId", "value": "ORDER-1001"},
-    {"key": "ppId", "value": "REPLACE_WITH_64_CHARACTER_PP_ID"},
-    {"key": "trxId", "value": "REPLACE_WITH_VERIFIED_TXN_ID"},
-    {"key": "checkoutSlug", "value": "your-page-slug"}
+    {
+      "key": "baseUrl",
+      "value": "https://payment-gateway.go.altare.global"
+    },
+    {
+      "key": "pbmKey",
+      "value": "PBM_REPLACE_WITH_YOUR_OWN_KEY"
+    },
+    {
+      "key": "webhookDispatchSecret",
+      "value": "REPLACE_WITH_OPTIONAL_DISPATCH_SECRET"
+    },
+    {
+      "key": "orderId",
+      "value": "ORDER-1001"
+    },
+    {
+      "key": "ppId",
+      "value": "REPLACE_WITH_64_CHARACTER_PP_ID"
+    },
+    {
+      "key": "trxId",
+      "value": "REPLACE_WITH_VERIFIED_TXN_ID"
+    },
+    {
+      "key": "checkoutSlug",
+      "value": "your-page-slug"
+    }
   ],
   "item": [
     {
       "name": "Health",
       "item": [
-        {"name": "Container health", "request": {"method": "GET", "url": "{{baseUrl}}/healthz"}},
-        {"name": "Backend and Firebase health", "request": {"method": "GET", "url": "{{baseUrl}}/api/health"}}
+        {
+          "name": "Container health",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/healthz"
+          }
+        },
+        {
+          "name": "Backend and Firebase health",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/health"
+          }
+        }
       ]
     },
     {
       "name": "Create and manage payment",
       "item": [
         {
+          "name": "Dry-run validate create-payment payload (no payment session)",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{pbmKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"ORDER-DRYRUN-001\",\n  \"user_id\": \"USER-DRYRUN-001\",\n  \"amount\": 125.0,\n  \"currency\": \"BDT\",\n  \"full_name\": \"Test Customer\",\n  \"mobile_number\": \"01712345678\",\n  \"return_url\": \"https://merchant.example/payment-return\",\n  \"cancel_url\": \"https://merchant.example/payment-cancel\",\n  \"metadata\": {\n    \"environment\": \"dry-run\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            },
+            "url": {
+              "raw": "{{baseUrl}}/api/geteway/test-request",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "geteway",
+                "test-request"
+              ]
+            },
+            "description": "Use before create-payment. Response mode=dry_run, payment_session_writes=0. Authentication updates normal rate-limit counters; no payment session or payment index is created."
+          },
+          "response": []
+        },
+        {
           "name": "Create hosted checkout payment",
           "request": {
             "method": "POST",
-            "header": [{"key": "X-API-Key", "value": "{{pbmKey}}"}, {"key": "Content-Type", "value": "application/json"}, {"key": "Accept", "value": "application/json"}],
-            "body": {"mode": "raw", "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"user_id\": \"USER-1001\",\n  \"amount\": 450.00,\n  \"currency\": \"BDT\",\n  \"full_name\": \"Customer Name\",\n  \"email_address\": \"customer@example.com\",\n  \"mobile_number\": \"01712345678\",\n  \"return_url\": \"https://merchant.example/payment-return\",\n  \"cancel_url\": \"https://merchant.example/payment-cancel\",\n  \"webhook_url\": \"https://merchant.example/payment-webhook\",\n  \"description\": \"Order payment\",\n  \"metadata\": {\"cart_id\": \"CART-1001\"}\n}"},
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{pbmKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"order_id\": \"{{orderId}}\",\n  \"user_id\": \"USER-1001\",\n  \"amount\": 450.00,\n  \"currency\": \"BDT\",\n  \"full_name\": \"Customer Name\",\n  \"email_address\": \"customer@example.com\",\n  \"mobile_number\": \"01712345678\",\n  \"return_url\": \"https://merchant.example/payment-return\",\n  \"cancel_url\": \"https://merchant.example/payment-cancel\",\n  \"webhook_url\": \"https://merchant.example/payment-webhook\",\n  \"description\": \"Order payment\",\n  \"metadata\": {\"cart_id\": \"CART-1001\"}\n}"
+            },
             "url": "{{baseUrl}}/api/geteway/create-payment"
           }
         },
         {
           "name": "Verify payment by pp_id",
-          "request": {"method": "POST", "header": [{"key": "X-API-Key", "value": "{{pbmKey}}"}, {"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\n  \"pp_id\": \"{{ppId}}\"\n}"}, "url": "{{baseUrl}}/api/geteway/verify-payment"}
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{pbmKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pp_id\": \"{{ppId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/geteway/verify-payment"
+          }
         },
         {
           "name": "Get payment status",
-          "request": {"method": "GET", "header": [{"key": "X-API-Key", "value": "{{pbmKey}}"}], "url": "{{baseUrl}}/api/geteway/status?pp_id={{ppId}}"}
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{pbmKey}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/geteway/status?pp_id={{ppId}}"
+          }
         },
         {
           "name": "Transaction Status v1 by invoice",
-          "request": {"method": "POST", "header": [{"key": "X-API-Key", "value": "{{pbmKey}}"}, {"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\n  \"invoice_number\": \"{{orderId}}\"\n}"}, "url": "{{baseUrl}}/api/geteway/transaction-status"}
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{pbmKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"invoice_number\": \"{{orderId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/geteway/transaction-status"
+          }
         },
         {
           "name": "Transaction Status v2 by TxnID",
-          "request": {"method": "POST", "header": [{"key": "X-API-Key", "value": "{{pbmKey}}"}, {"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\n  \"trxId\": \"{{trxId}}\"\n}"}, "url": "{{baseUrl}}/api/geteway/v2/transaction-status"}
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{pbmKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"trxId\": \"{{trxId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/geteway/v2/transaction-status"
+          }
         },
         {
           "name": "Cancel open payment",
-          "request": {"method": "POST", "header": [{"key": "X-API-Key", "value": "{{pbmKey}}"}, {"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\n  \"pp_id\": \"{{ppId}}\"\n}"}, "url": "{{baseUrl}}/api/geteway/cancel-payment"}
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{pbmKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pp_id\": \"{{ppId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/api/geteway/cancel-payment"
+          }
         },
         {
           "name": "Request full refund",
-          "request": {"method": "POST", "header": [{"key": "X-API-Key", "value": "{{pbmKey}}"}, {"key": "Content-Type", "value": "application/json"}], "body": {"mode": "raw", "raw": "{\n  \"pp_id\": \"{{ppId}}\",\n  \"reason\": \"Customer order cancelled\"\n}"}, "url": "{{baseUrl}}/api/geteway/refund-payment"}
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-API-Key",
+                "value": "{{pbmKey}}"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"pp_id\": \"{{ppId}}\",\n  \"reason\": \"Customer order cancelled\"\n}"
+            },
+            "url": "{{baseUrl}}/api/geteway/refund-payment"
+          }
         }
       ]
     },
     {
       "name": "Hosted checkout and operations",
       "item": [
-        {"name": "Checkout redirect", "request": {"method": "GET", "url": "{{baseUrl}}/api/geteway/checkout/redirect?pp_id={{ppId}}"}},
-        {"name": "Page-specific checkout URL", "request": {"method": "GET", "url": "{{baseUrl}}/checkout/{{checkoutSlug}}/{{ppId}}"}},
-        {"name": "Retry pending merchant webhooks", "request": {"method": "POST", "header": [{"key": "X-PB-Dispatch-Key", "value": "{{webhookDispatchSecret}}"}], "url": "{{baseUrl}}/api/webhooks/dispatch"}}
+        {
+          "name": "Customer live checkout status (session token)",
+          "request": {
+            "method": "GET",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/api/checkout/public-status?session_id={{ppId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "api",
+                "checkout",
+                "public-status"
+              ],
+              "query": [
+                {
+                  "key": "session_id",
+                  "value": "{{ppId}}"
+                }
+              ]
+            },
+            "description": "Customer-facing polling only. This token-scoped status endpoint is not merchant settlement proof. Merchant must use PBM-authenticated server status or signed webhook."
+          },
+          "response": []
+        },
+        {
+          "name": "Checkout redirect",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/api/geteway/checkout/redirect?pp_id={{ppId}}"
+          }
+        },
+        {
+          "name": "Page-specific checkout URL",
+          "request": {
+            "method": "GET",
+            "url": "{{baseUrl}}/checkout/{{checkoutSlug}}/{{ppId}}"
+          }
+        },
+        {
+          "name": "Retry pending merchant webhooks",
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "X-PB-Dispatch-Key",
+                "value": "{{webhookDispatchSecret}}"
+              }
+            ],
+            "url": "{{baseUrl}}/api/webhooks/dispatch"
+          }
+        }
       ]
     }
   ]

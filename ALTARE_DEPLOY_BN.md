@@ -1,4 +1,4 @@
-# Altare Deployment — Payment Gateway 4.8.2
+# Altare Deployment — Payment Gateway 4.8.3
 
 ## Environment Variables
 
@@ -17,7 +17,7 @@ Optional: `PB_WEBHOOK_DISPATCH_SECRET` only when using the protected manual webh
 ## Docker Image
 
 ```text
-ghcr.io/mdemon5990/payment-gateway:v4.8.2
+ghcr.io/mdemon5990/payment-gateway:v4.8.3
 ```
 
 Altare Docker App internal port: `10000`. Use the existing App and Firebase project. Keep the production HTTPS domain unchanged.
@@ -27,7 +27,7 @@ Altare Docker App internal port: `10000`. Use the existing App and Firebase proj
 1. Upload the files in `Backend/` to the repository's `Backend/` folder, or use the flat Backend upload pack at repository root if the current workflow detects flat layout.
 2. Keep `.github/workflows/publish-image.yml` at the exact repository path.
 3. Commit and wait for every PHP syntax/test and Docker publication step to succeed.
-4. Redeploy the exact `v4.8.2` image in the existing Altare Docker App.
+4. Redeploy the exact `v4.8.3` image in the existing Altare Docker App.
 
 ## Firebase Rules
 
@@ -53,7 +53,7 @@ https://payment-gateway.go.altare.global/api/health
 https://payment-gateway.go.altare.global/admin
 ```
 
-Expected `/api/health`: `ok:true`, `configured:true`, `firebase:true`, `backend_version:4.8.2`.
+Expected `/api/health`: `ok:true`, `configured:true`, `firebase:true`, `backend_version:4.8.3`.
 
 ## Operational Limits
 
@@ -62,3 +62,17 @@ The rate limiter hard cap is 6,000 requests/minute per API key, not a throughput
 ## Refund Policy
 
 Refund endpoint records a request. Actual bKash/Nagad/Rocket payout is manual; Admin records the real reference before marking it refunded. No automatic disbursement API is present.
+
+
+## Checkout 4.8.3 changes
+
+- Customer checkout has a responsive mobile/desktop two-column layout.
+- Method and Personal/Agent account selection are separate steps.
+- Copy feedback, QR zoom/save, transaction progress and paid confirmation are included.
+- `GET /api/checkout/public-status?session_id=...` is a customer-safe session-only status endpoint. It is rate-limited and reveals the TxnID only after the saved status is `paid`.
+- `POST /api/geteway/test-request` validates a sample Create Payment request against the assigned page without creating a checkout session or writing payment data. It still requires an active PBM Merchant API key.
+- Admin Checkout Pages are numbered and the editor loads only for the selected page to reduce page size.
+
+## Altare Docker start checks
+
+Use Docker App port `10000` and the image tag above. Leave the image start command empty so its `apache2ctl configtest && exec apache2-foreground` command is used. The container health check uses `GET /healthz`. In the console, a line `Stop requested` followed by `exit code 0` indicates a graceful stop signal, not a PHP fatal error. Check the app power controls, deploy history and event timeline if it stops immediately after Apache starts.

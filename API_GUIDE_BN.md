@@ -1,4 +1,4 @@
-# Payment Gateway API Guide 4.8.2
+# Payment Gateway API Guide 4.8.3
 
 Base URL: `https://payment-gateway.go.altare.global`
 
@@ -313,3 +313,38 @@ The hosted page supports only methods enabled by Admin on the assigned Checkout 
 - `checkout_webhooks/{session_hash}`: signed webhook outbox, retry attempts and delivery state.
 
 No MySQL migration is needed. Keep Firebase client read/write rules locked; backend service-account calls read/write server-side.
+
+
+## Preflight / Dry-run before creating payments
+
+`POST /api/geteway/test-request` with the same PBM key validates the request fields and assigned Checkout Page without creating a payment session or payment index. Authentication still performs normal Firebase API-key and rate-limit checks, so the rate-limit counter may update. It is not a separate sandbox payment processor and does not simulate a successful MFS payment.
+
+```http
+POST /api/geteway/test-request
+X-API-Key: PBM_MERCHANT_KEY
+Content-Type: application/json
+```
+
+```json
+{
+  "order_id": "ORDER-DRYRUN-001",
+  "user_id": "USER-DRYRUN-001",
+  "amount": 125.00,
+  "currency": "BDT",
+  "full_name": "Test Customer",
+  "mobile_number": "01712345678",
+  "return_url": "https://merchant.example/payment-return",
+  "cancel_url": "https://merchant.example/payment-cancel",
+  "metadata": {"environment": "dry-run"}
+}
+```
+
+A valid result returns `mode: "dry_run"`, `data.ok: true`, `would_create_payment: false`, and `payment_session_writes: 0`. Use `POST /api/geteway/create-payment` only after the preflight passes.
+
+## Customer-safe checkout status
+
+`GET /api/checkout/public-status?session_id=64_HEX_TOKEN` returns only a limited session status, amount, currency, expiry and (only after `paid`) verified method/TxnID. It is rate-limited per session and IP. This endpoint is for the checkout UI only. A merchant must use a PBM-authenticated status endpoint or verify the signed `payment.paid` webhook before fulfilling an order.
+
+## Read-only API dry run
+
+`POST /api/geteway/test-request` requires the same active PBM key as Create Payment. It validates sample fields and assigned checkout page settings but never creates a checkout session or payment index. API-key authentication still updates the normal rate-limit counter. Use it before enabling real payment creation. See `AI_CHECKOUT_INTEGRATION_CONTEXT.md` for exact examples.

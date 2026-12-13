@@ -208,6 +208,78 @@ function geteway_sync_payment_index(array $session): void {
     }
 }
 
+function geteway_validate_test_request(array $body, array $key, array $profile): array {
+    $body = geteway_normalize_create_body($body);
+    $settings = is_array($profile['settings'] ?? null) ? $profile['settings'] : [];
+    $checks = [];
+    $orderId = trim((string)($body['order_id'] ?? ''));
+    $checks['order_id'] = $orderId !== '' && preg_match('/^[A-Za-z0-9._:-]{1,100}$/', $orderId) === 1;
+    $amountRaw = is_scalar($body['amount'] ?? null) ? trim((string)$body['amount']) : '';
+    $amountValid = preg_match('/^\d{1,9}(?:\.\d{1,2})?$/', $amountRaw) === 1;
+    $amount = $amountValid ? (float)$amountRaw : 0.0;
+    $checks['amount'] = $amountValid && $amount >= 0.01 && $amount <= 100000000;
+    $checks['currency'] = strtoupper(trim((string)($body['currency'] ?? 'BDT'))) === 'BDT';
+    $checks['customer_name'] = trim((string)($body['customer_name'] ?? '')) !== '' && strlen((string)$body['customer_name']) <= 100;
+    $userId = trim((string)($body['user_id'] ?? ''));
+    $checks['user_id'] = preg_match('/^[A-Za-z0-9._:@\/-]{1,128}$/', $userId) === 1;
+    $email = trim((string)($body['customer_email'] ?? ''));
+    $checks['customer_email'] = $email === '' || (filter_var($email, FILTER_VALIDATE_EMAIL) !== false && strlen($email) <= 180);
+    $mobile = trim((string)($body['customer_mobile'] ?? ''));
+    $checks['customer_mobile'] = $mobile === '' || pb_checkout_normalize_bd_mfs_number($mobile) !== '';
+    foreach (['return_url','cancel_url'] as $field) {
+        $url = trim((string)($body[$field] ?? ''));
+        $checks[$field] = $url === '' || (pb_checkout_https_url($url) !== '' && strlen($url) <= 2048);
+    }
+    $webhook = trim((string)($body['webhook_url'] ?? ''));
+    $webhookParts = $webhook === '' ? [] : parse_url($webhook);
+    $checks['webhook_url'] = $webhook === '' || (pb_checkout_https_url($webhook) !== '' && is_array($webhookParts) && !isset($webhookParts['fragment']) && !isset($webhookParts['user']) && !isset($webhookParts['pass']) && (int)($webhookParts['port'] ?? 443) === 443 && !empty($key['record']['webhook_secret_cipher']));
+    $metadata = $body['metadata'] ?? [];
+    $metadataJson = json_encode($metadata, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+    $checks['metadata'] = is_array($metadata) && is_string($metadataJson) && strlen($metadataJson) <= 4000;
+    $checks['hosted_checkout_enabled'] = !empty($settings['enabled']);
+    $checks['payment_method_available'] = !empty(pb_checkout_clean_options($settings));
+    $allowedDomains = is_array($profile['allowed_domains'] ?? null) ? $profile['allowed_domains'] : [];
+    foreach (['return_url','cancel_url','webhook_url'] as $field) {
+        $url = trim((string)($body[$field] ?? ''));
+        if ($url === '' || !$allowedDomains) continue;
+        $host = strtolower(rtrim((string)(parse_url($url, PHP_URL_HOST) ?? ''), '.'));
+        $checks['domain_' . $field] = $host !== '' && in_array($host, $allowedDomains, true);
+    }
+    $failed = [];
+    foreach ($checks as $name=>$passed) if (!$passed) $failed[] = $name;
+    return [
+        'ok'=>count($failed) === 0,
+        'checks'=>$checks,
+        'failed_checks'=>$failed,
+        'order_id'=>$orderId,
+        'amount'=>$amount,
+        'currency'=>'BDT',
+        'checkout_page'=>[
+            'id'=>(string)($profile['id'] ?? ''),
+            'name'=>(string)($profile['name'] ?? ''),
+            'slug'=>(string)($profile['slug'] ?? ''),
+            'enabled'=>!empty($profile['legacy']) || !empty($profile['enabled'])
+        ],
+        'would_create_payment'=>false,
+        'payment_session_writes'=>0,
+        'rate_limit_checks'=>true
+    ];
+}
+
+function geteway_api_test_request(): void {
+    if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') pb_checkout_json(405, ['status'=>false,'message'=>'POST required.']);
+    $body = geteway_normalize_create_body(request_json());
+    $key = geteway_merchant_key($body, 'test-request');
+    $profile = geteway_profile_for_key($key);
+    $result = geteway_validate_test_request($body, $key, $profile);
+    pb_checkout_json(!empty($result['ok']) ? 200 : 422, [
+        'status'=>!empty($result['ok']),
+        'mode'=>'dry_run',
+        'message'=>!empty($result['ok']) ? 'Request validation passed. No payment session was created.' : 'Request validation failed. No payment session was created.',
+        'data'=>$result
+    ]);
+}
+
 function geteway_api_create_payment(): void {
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') pb_checkout_json(405, ['status' => false, 'message' => 'POST required.']);
     $body = geteway_normalize_create_body(request_json());
@@ -415,6 +487,7 @@ function geteway_api_checkout_redirect(): void {
 }
 
 function geteway_handle_route(string $route, string $method): void {
+    if ($route === 'api/geteway/test-request') { geteway_api_test_request(); return; }
     if ($route === 'api/geteway/create-payment') { geteway_api_create_payment(); return; }
     if ($route === 'api/geteway/verify-payment') { geteway_api_verify_payment(); return; }
     if ($route === 'api/geteway/status') { geteway_api_payment_status(); return; }

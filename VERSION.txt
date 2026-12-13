@@ -1,2 +1,2 @@
-Payment Gateway Backend 4.8.2
-Own multi-merchant Geteway API with Firebase-hosted checkout pages
+Payment Gateway Backend 4.8.3
+Hosted multi-merchant checkout, Firebase transaction verification and customer-safe live checkout status.

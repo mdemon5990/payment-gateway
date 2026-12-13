@@ -1,0 +1,23 @@
+<?php
+declare(strict_types=1);
+
+$checkout = (string)file_get_contents(__DIR__ . '/checkout.php');
+$admin = (string)file_get_contents(__DIR__ . '/index.php');
+$assertions = 0;
+$assert = static function (bool $ok, string $label) use (&$assertions): void {
+    $assertions++;
+    if (!$ok) { fwrite(STDERR, 'FAIL: ' . $label . PHP_EOL); exit(1); }
+};
+$assert(str_contains($checkout, "'bkash'=>['name'=>'bKash'") && str_contains($checkout, "'nagad'=>['name'=>'Nagad'") && str_contains($checkout, "'rocket'=>['name'=>'Rocket'"), 'checkout offers all supported MFS providers');
+$assert(str_contains($checkout, 'Personal') && str_contains($checkout, 'Agent'), 'checkout supports distinct Personal and Agent accounts');
+$assert(str_contains($checkout, 'Copied ✓') && str_contains($checkout, 'navigator.clipboard.writeText'), 'copy action confirms clipboard success');
+$assert(str_contains($checkout, 'Zoom QR') && str_contains($checkout, 'Save image') && str_contains($checkout, 'saveQrLarge'), 'QR zoom and save actions are available');
+$assert(str_contains($checkout, '/api/checkout/public-status?session_id='), 'checkout polls the session-scoped public status endpoint');
+$assert(str_contains($checkout, 'Check Status Again') && str_contains($checkout, 'No second payment request will be created'), 'pending checkout can safely recheck status without resubmitting payment');
+$assert(str_contains($checkout, "result.data.status==='paid'") && str_contains($checkout, "r.data.status==='paid'") && str_contains($checkout, 'window.location.assign(returnLinkUrl)'), 'merchant return is gated by server-confirmed paid state');
+$assert(str_contains($checkout, 'Network/server error') && str_contains($checkout, 'The payment has not been marked paid'), 'verification failure does not display a false success');
+$assert(str_contains($checkout, '@media(max-width:760px)') && str_contains($checkout, 'grid-template-columns:minmax(0,1.45fr)'), 'responsive mobile and desktop layouts are present');
+$assert(str_contains($checkout, 'pb_checkout_return_link((string)($record[\'return_url\'] ?? \'\'), $token, \'success\', $orderId)'), 'merchant return URL is prepared for later paid-only redirect');
+$assert(str_contains($admin, 'class="page-index"') && str_contains($admin, 'Edit logo, numbers &amp; methods'), 'Admin checkout pages are numbered and individually editable');
+$assert(str_contains($admin, 'api/geteway/test-request') && str_contains($admin, 'api/checkout/public-status'), 'Admin documents dry-run and live checkout status endpoints');
+echo 'PASS: ' . $assertions . ' checkout UI, paid-return, responsiveness and Admin page assertions.' . PHP_EOL;

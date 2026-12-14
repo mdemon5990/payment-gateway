@@ -1,4 +1,4 @@
-# AI / Developer Integration Context — Payment Gateway 4.8.7
+# AI / Developer Integration Context — Payment Gateway 4.8.8
 
 Base URL: `https://payment-gateway.go.altare.global`
 Backend: PHP 8.3 + Apache, Firebase Realtime Database. Currency: BDT. Payment methods: incoming bKash, Nagad, Rocket SMS transaction matching and optional static Bangla QR. This is not a bank-card acquiring gateway and does not send automatic MFS payouts.
@@ -131,6 +131,6 @@ The dry-run endpoint does not create a payment. To perform a real end-to-end pay
 The Gateway cannot read a merchant site's login session. The merchant PHP backend obtains the authenticated user ID from its own `$_SESSION['user_id']` or database and sends it as `user_id`. The browser submits the requested amount to the merchant backend only; that backend validates the amount and uses its trusted order record. `user_id` is required and is never inferred from `order_id`.
 
 
-## One customer link (v4.8.7)
+## One customer link (v4.8.8)
 
 Use only the `payment_url` returned by `POST /api/geteway/create-payment`. It has the form `https://payment-gateway.go.altare.global/pay/{pp_id}` and is suitable for Telegram Inline Keyboard URL buttons, website anchors and app links. Normal GET opens the hosted checkout. The checkout frontend uses the same path with `X-PB-Checkout-Action: status` (GET), `verify` (POST) and `cancel` (POST); it does not send the customer to separate verification/status URLs. `checkout_url` is a backwards-compatible alias with the same value. Do not expose PBM keys in the URL or browser.

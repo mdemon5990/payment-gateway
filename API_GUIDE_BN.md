@@ -1,4 +1,4 @@
-# Payment Gateway API Guide 4.8.7
+# Payment Gateway API Guide 4.8.8
 
 Base URL: `https://payment-gateway.go.altare.global`
 

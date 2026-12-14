@@ -407,7 +407,10 @@ function geteway_api_create_payment(): void {
         pb_checkout_json(422, ['status' => false, 'message' => $e->getMessage()]);
     } catch (Throwable $e) {
         pb_admin_log('error', 'geteway_create_failed', get_class($e) . ': ' . $e->getMessage());
-        pb_checkout_json(503, ['status' => false, 'message' => 'Payment session could not be created.']);
+        $message = strpos($e->getMessage(), 'Public backend URL is not configured') !== false
+            ? 'Public Payment URL is not configured. Set PB_PUBLIC_BASE_URL to the public HTTPS Gateway domain.'
+            : 'Payment session could not be created.';
+        pb_checkout_json(503, ['status' => false, 'message' => $message]);
     }
     $ppId = (string)$created['session_id'];
     $session = is_array($created['session'] ?? null) ? $created['session'] : [];

@@ -1,4 +1,4 @@
-# Altare Deployment — Payment Gateway 4.8.7
+# Altare Deployment — Payment Gateway 4.8.8
 
 ## Environment Variables
 
@@ -17,7 +17,7 @@ Optional: `PB_WEBHOOK_DISPATCH_SECRET` only when using the protected manual webh
 ## Docker Image
 
 ```text
-ghcr.io/mdemon5990/payment-gateway:v4.8.7
+ghcr.io/mdemon5990/payment-gateway:v4.8.8
 ```
 
 Altare Docker App internal port: `10000`. Use the existing App and Firebase project. Keep the production HTTPS domain unchanged.
@@ -27,7 +27,7 @@ Altare Docker App internal port: `10000`. Use the existing App and Firebase proj
 1. Upload the files in `Backend/` to the repository's `Backend/` folder, or use the flat Backend upload pack at repository root if the current workflow detects flat layout.
 2. Keep `.github/workflows/publish-image.yml` at the exact repository path.
 3. Commit and wait for every PHP syntax/test and Docker publication step to succeed.
-4. Redeploy the exact `v4.8.7` image in the existing Altare Docker App.
+4. Redeploy the exact `v4.8.8` image in the existing Altare Docker App.
 
 একটি shared PBM key-এর secret compromise হলে ওই key-তে assigned সব website ঝুঁকিতে পড়বে। আলাদা security boundary দরকার হলে আলাদা PBM key ব্যবহার করুন।
 
@@ -55,7 +55,7 @@ https://payment-gateway.go.altare.global/api/health
 https://payment-gateway.go.altare.global/admin
 ```
 
-Expected `/api/health`: `ok:true`, `configured:true`, `firebase:true`, `backend_version:4.8.7`.
+Expected `/api/health`: `ok:true`, `configured:true`, `firebase:true`, `backend_version:4.8.8`.
 
 ## Operational Limits
 
@@ -93,8 +93,8 @@ This release adds page-scoped `GET /api/geteway/transaction-history`, requires m
 - Removed internal database/backend tagline text from the Admin layout.
 
 
-## Payment URL v4.8.7 — one link for Telegram, Website and App
+## Payment URL v4.8.8 — one link for Telegram, Website and App
 
 `POST /api/geteway/create-payment` returns a unique `payment_url`, for example `https://payment-gateway.go.altare.global/pay/{pp_id}`. Put this exact URL in a Telegram Inline Keyboard URL button, website anchor or app link. A normal GET opens the hosted checkout. The checkout page uses the same URL path internally with `X-PB-Checkout-Action: status` (GET), `verify` (POST) and `cancel` (POST). Do not create a static page link without `pp_id`: no order, user or amount exists until the server creates a payment session. `checkout_url` remains a response alias for old integrations; use `payment_url` in new integrations.
 
-After GitHub Actions publishes the image, set Altare Docker App image to `ghcr.io/mdemon5990/payment-gateway:v4.8.7`, keep internal port `10000`, and redeploy. Confirm `/api/health` reports `backend_version:4.8.7`. If Admin still shows the old Hosted Checkout navigation and no Payment Links tab, the new image has not been deployed or the old app instance is still running.
+After GitHub Actions publishes the image, set Altare Docker App image to `ghcr.io/mdemon5990/payment-gateway:v4.8.8`, keep internal port `10000`, and redeploy. Confirm `/api/health` reports `backend_version:4.8.8`. If Admin still shows the old Hosted Checkout navigation and no Payment Links tab, the new image has not been deployed or the old app instance is still running.

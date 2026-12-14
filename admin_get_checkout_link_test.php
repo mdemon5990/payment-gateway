@@ -9,7 +9,7 @@ $assert = static function(bool $ok, string $label) use (&$checks): void {
     $checks++;
     if (!$ok) { fwrite(STDERR, 'FAIL: ' . $label . PHP_EOL); exit(1); }
 };
-$assert(str_contains($index, "const APP_BACKEND_VERSION = '4.8.7';"), 'backend version is updated');
+$assert(str_contains($index, "const APP_BACKEND_VERSION = '4.8.8';"), 'backend version is updated');
 $assert(str_contains($index, 'preg_match(\'#^/pay/([a-f0-9]{64})/?$#\', $path'), 'GET customer payment URL resolves to the checkout route');
 $assert(str_contains((string)file_get_contents(__DIR__ . '/htaccess.conf'), 'RewriteRule ^pay/([a-f0-9]{64})/?$ index.php [QSA,L]'), 'Apache rewrite sends the same payment URL to the PHP router');
 $assert(str_contains($checkout, "return rtrim(\$baseUrl, '/') . '/pay/' . \$token"), 'all new payments return one stable GET URL');
@@ -27,4 +27,9 @@ $assert(str_contains($checkout, 'var paymentResourceUrl=window.location.pathname
 $assert(str_contains($guide, 'Telegram inline button') && str_contains($guide, '`payment_url`'), 'developer guide shows Telegram payment_url usage');
 $assert(!str_contains($index, 'PAYMENT GATEWAY · SINGLE PHP ADMIN + API · FIREBASE RTDB · NO SQL'), 'unwanted technical tagline is absent');
 $assert(str_contains($index, 'if (in_array($tab, [\'payments\',\'pages\'], true))'), 'Payment Links page loads recent generated payment sessions');
+$assert(str_contains($index, "'endpoints'=>'⌘'") && str_contains($index, "'geteway'=>'৳'"), 'all Admin navigation tabs have icons and do not emit undefined-key warnings');
+$assert(str_contains($index, "'payment_url_ready' => \$paymentUrlReady"), 'health endpoint reports whether a public customer payment URL can be created');
+$assert(str_contains($index, 'Public customer Payment URL is not configured') && str_contains($index, 'PB_PUBLIC_BASE_URL'), 'Admin explains missing public payment URL configuration');
+$assert(!str_contains($index, '<meta http-equiv="refresh"') && !preg_match('/setInterval\s*\([^;]*location\.(?:reload|assign)/', $index), 'Admin has no timed or periodic full-page refresh');
+$assert(!str_contains($index, 'id="reportPeriodSelect" onchange="this.form.submit()"'), 'Admin report filter does not force a full-page refresh before Apply is clicked');
 echo 'PASS: ' . $checks . ' single payment URL, Admin visibility, Telegram usage and route assertions.' . PHP_EOL;

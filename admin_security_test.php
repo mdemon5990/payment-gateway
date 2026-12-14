@@ -20,7 +20,9 @@ foreach ($checks as $needle => $label) if (strpos($source, $needle) === false) $
 foreach (["envv('PB_ADMIN_USERNAME'", "envv('PB_ADMIN_PASSWORD'", "envv('PB_ANDROID_PACKAGE_NAME'", "envv('PB_API_MAX_REQUESTS_PER_MINUTE'", "envv('PB_API_DEFAULT_RATE_LIMIT_PER_MINUTE'", "envv('PB_APP_DEFAULT_RATE_LIMIT_PER_MINUTE'"] as $needle) {
     if (strpos($source, $needle) !== false) $failed[] = 'obsolete ENV reference remains: ' . $needle;
 }
-$dockerignore = file_get_contents(__DIR__ . '/.dockerignore');
-if (!is_string($dockerignore) || strpos($dockerignore, '!rate_limit.php') === false) $failed[] = '.dockerignore must include rate_limit.php';
+$dockerignorePath = __DIR__ . '/.dockerignore';
+$dockerignore = is_file($dockerignorePath) ? file_get_contents($dockerignorePath) : false;
+if (!is_string($dockerignore)) $failed[] = 'missing .dockerignore; the Docker build context must use the approved file allowlist';
+elseif (strpos($dockerignore, '!rate_limit.php') === false) $failed[] = '.dockerignore must include rate_limit.php';
 if ($failed) { fwrite(STDERR, "FAIL: " . implode('; ', $failed) . "\n"); exit(1); }
 echo "PASS: fixed source configuration, ADMIN ENV names, protected Admin session, CSRF, idle expiry and Docker context files.\n";

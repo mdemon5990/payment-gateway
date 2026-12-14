@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           VERSION="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "$BACKEND_DIR/VERSION.txt" | head -n 1 || true)"
           if [[ -z "$VERSION" ]]; then
-            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version (for example 4.8.9) was found."
+            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version (for example 4.9.0) was found."
             exit 1
           fi
           if ! grep -Fq "APP_BACKEND_VERSION = '$VERSION'" "$BACKEND_DIR/index.php"; then
@@ -151,6 +151,7 @@ jobs:
             geteway_transaction_history_test.php
             admin_get_checkout_link_test.php
             public_payment_url_test.php
+            tracking_number_checkout_test.php
           )
           ran=0
           for test in "${tests[@]}"; do

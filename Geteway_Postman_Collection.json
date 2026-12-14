@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "Payment Gateway API v4.9.0 — Unique TrackingNumber Checkout",
+    "name": "Payment Gateway API v4.9.1 — Unique TrackingNumber Checkout",
     "description": "Create Payment returns one random trackingNumber in the GET URL. This token is bound in Firebase to the merchant key, checkout page, invoice/order ID, authenticated user ID and amount. The exact same /pay?trackingNumber=... URL opens checkout, polls status and submits TxnID verification. Keep PBM keys server-side.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },

@@ -233,8 +233,13 @@ function geteway_normalize_create_body(array $body): array {
     $body['order_id'] = $orderId;
     $body['customer_name'] = is_scalar($nameValue) ? trim((string)$nameValue) : 'Customer';
     $body['user_id'] = is_scalar($userValue) ? trim((string)$userValue) : '';
-    $body['customer_email'] = is_scalar($body['customer_email'] ?? ($body['email_address'] ?? ($customer['email'] ?? ''))) ? trim((string)($body['customer_email'] ?? ($body['email_address'] ?? ($customer['email'] ?? '')))) : '';
-    $body['customer_mobile'] = is_scalar($body['customer_mobile'] ?? ($body['mobile_number'] ?? ($customer['mobile'] ?? ''))) ? trim((string)($body['customer_mobile'] ?? ($body['mobile_number'] ?? ($customer['mobile'] ?? '')))) : '';
+    // Customer phone/email are intentionally not collected or stored by this gateway.
+    $body['customer_email'] = '';
+    $body['customer_mobile'] = '';
+    unset($body['email_address'], $body['mobile_number']);
+    if (isset($body['customer']) && is_array($body['customer'])) {
+        unset($body['customer']['email'], $body['customer']['mobile'], $body['customer']['phone'], $body['customer']['whatsapp']);
+    }
     if (!is_array($body['metadata'] ?? null)) $body['metadata'] = [];
     $body['metadata']['order_id'] = $orderId;
     $body['cancel_url'] = trim((string)($body['cancel_url'] ?? ($body['return_url'] ?? '')));
@@ -331,10 +336,7 @@ function geteway_validate_test_request(array $body, array $key, array $profile):
     $checks['customer_name'] = trim((string)($body['customer_name'] ?? '')) !== '' && strlen((string)$body['customer_name']) <= 100;
     $userId = trim((string)($body['user_id'] ?? ''));
     $checks['user_id'] = preg_match('/^[A-Za-z0-9._:@\/-]{1,128}$/', $userId) === 1;
-    $email = trim((string)($body['customer_email'] ?? ''));
-    $checks['customer_email'] = $email === '' || (filter_var($email, FILTER_VALIDATE_EMAIL) !== false && strlen($email) <= 180);
-    $mobile = trim((string)($body['customer_mobile'] ?? ''));
-    $checks['customer_mobile'] = $mobile === '' || pb_checkout_normalize_bd_mfs_number($mobile) !== '';
+    $checks['customer_contact_fields_discarded'] = true;
     foreach (['return_url','cancel_url'] as $field) {
         $url = trim((string)($body[$field] ?? ''));
         $checks[$field] = $url === '' || (pb_checkout_https_url($url) !== '' && strlen($url) <= 2048);
@@ -396,12 +398,9 @@ function geteway_api_create_payment(): void {
     $orderId = trim((string)($body['order_id'] ?? ''));
     if ($orderId === '') pb_checkout_json(422, ['status' => false, 'message' => 'order_id is required.']);
     if (!preg_match('/^[A-Za-z0-9._:-]{1,100}$/', $orderId)) pb_checkout_json(422, ['status' => false, 'message' => 'order_id format is invalid.']);
-    $email = (string)($body['customer_email'] ?? '');
-    if ($email !== '' && (!filter_var($email, FILTER_VALIDATE_EMAIL) || strlen($email) > 180)) pb_checkout_json(422, ['status' => false, 'message' => 'email_address is invalid.']);
-    $mobileRaw = (string)($body['customer_mobile'] ?? '');
-    $mobile = $mobileRaw === '' ? '' : pb_checkout_normalize_bd_mfs_number($mobileRaw);
-    if ($mobileRaw !== '' && $mobile === '') pb_checkout_json(422, ['status' => false, 'message' => 'mobile_number must be a valid Bangladesh mobile number.']);
-    $body['customer_mobile'] = $mobile;
+    // Customer contact values are ignored for privacy; support contacts belong to the merchant page profile.
+    $email = '';
+    $mobile = '';
     try {
         $created = pb_checkout_create_session_record($body, $key, 'merchant_api');
     } catch (DomainException $e) {
@@ -430,8 +429,6 @@ function geteway_api_create_payment(): void {
         'status' => geteway_status_name($session),
         'payment_status' => (string)($session['status'] ?? 'open'),
         'customer_name' => (string)($body['customer_name'] ?? ''),
-        'customer_email' => $email,
-        'customer_mobile' => $mobile,
         'checkout_profile_id' => (string)($session['checkout_profile_id'] ?? ''),
         'checkout_profile_slug' => (string)($session['checkout_profile_slug'] ?? ''),
         'created_at' => (int)($session['created_at'] ?? time()),

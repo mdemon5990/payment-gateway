@@ -30,7 +30,7 @@ $profile = [
 $key = ['hash'=>str_repeat('a',64),'record'=>['webhook_secret_cipher'=>'encrypted-secret']];
 $payload = [
     'order_id'=>'ORDER-TEST-001','user_id'=>'USER-TEST-001','amount'=>'125.00','currency'=>'BDT',
-    'full_name'=>'Test Customer','mobile_number'=>'+8801712345678',
+    'full_name'=>'Test Customer','mobile_number'=>'+8801712345678','email_address'=>'ignored@example.com',
     'return_url'=>'https://merchant.example/return','cancel_url'=>'https://merchant.example/cancel',
     'webhook_url'=>'https://merchant.example/webhook','metadata'=>['environment'=>'dry-run']
 ];
@@ -40,7 +40,9 @@ $missingUser = $payload; unset($missingUser['user_id']);
 $missingUserResult = geteway_validate_test_request($missingUser, $key, $profile);
 $assert($missingUserResult['ok'] === false && in_array('user_id', $missingUserResult['failed_checks'], true), 'merchant must explicitly send the authenticated website user ID');
 $assert($result['would_create_payment'] === false && $result['payment_session_writes'] === 0, 'dry-run creates no payment session or payment-index writes');
-$assert(($result['checks']['mobile_number'] ?? $result['checks']['customer_mobile'] ?? false) === true, 'valid Bangladesh mobile is accepted');
+$assert(($result['checks']['customer_contact_fields_discarded'] ?? false) === true, 'customer phone and email fields are discarded');
+$normalizedPayload = geteway_normalize_create_body($payload);
+$assert(($normalizedPayload['customer_mobile'] ?? 'x') === '' && ($normalizedPayload['customer_email'] ?? 'x') === '', 'submitted contact values are discarded before checkout');
 $assert(($result['checks']['domain_return_url'] ?? false) === true, 'return URL host matches assigned page domain');
 $assert(($result['checks']['domain_webhook_url'] ?? false) === true, 'webhook URL host matches assigned page domain');
 
@@ -55,7 +57,7 @@ $r = geteway_validate_test_request($badDomain, $key, $profile);
 $assert($r['ok'] === false && in_array('domain_return_url', $r['failed_checks'], true), 'return URL outside assigned domain is rejected');
 $badMobile = $payload; $badMobile['mobile_number'] = 'SIM 1';
 $r = geteway_validate_test_request($badMobile, $key, $profile);
-$assert($r['ok'] === false && in_array('customer_mobile', $r['failed_checks'], true), 'invalid optional customer mobile is rejected when supplied');
+$assert($r['ok'] === true, 'legacy customer mobile field is ignored rather than collected or validated');
 $noWebhookSecret = ['hash'=>str_repeat('b',64),'record'=>[]];
 $r = geteway_validate_test_request($payload, $noWebhookSecret, $profile);
 $assert($r['ok'] === false && in_array('webhook_url', $r['failed_checks'], true), 'webhook URL requires a configured webhook secret');

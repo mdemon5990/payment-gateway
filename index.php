@@ -5,7 +5,7 @@ require_once __DIR__ . '/rate_limit.php';
 require_once __DIR__ . '/transaction_claim.php';
 
 
-const APP_BACKEND_VERSION = '4.9.0';
+const APP_BACKEND_VERSION = '4.9.1';
 const APP_PACKAGE_NAME = 'Payment.geteway.com';
 const API_RATE_LIMIT_HARD_MAX_PER_MINUTE = 6000;
 const API_RATE_LIMIT_DEFAULT_PER_MINUTE = 6000;
@@ -655,7 +655,8 @@ function process_ingest_item(array $auth, array $item, array $body): array {
         'balance' => (float)($serverParsed['balance'] ?? 0),
         'sms_sender' => u_substr($smsSender, 0, 120),
         'counterparty_name' => '',
-        'message' => u_substr($rawSmsBody, 0, 3000),
+        'message' => $senderVerified ? u_substr($rawSmsBody, 0, 3000) : '',
+        'message_redacted' => !$senderVerified,
         'transaction_at' => (string)($item['transaction_at'] ?? ''),
         'transaction_at_ms' => $transactionMs,
         'received_at' => (string)($item['received_at'] ?? date('Y-m-d H:i:s', (int)floor($receivedMs / 1000))),
@@ -1643,8 +1644,8 @@ function period_shards(string $monthlyRoot, string $dailyRoot, string $period, s
     return $sum;
 }
 function money(float $amount): string { return '৳' . number_format($amount, 2); }
-function run_data_cleanup(int $retentionDays = 365, int $perNodeLimit = 100): array {
-    $retentionDays = max(90, min(3650, $retentionDays));
+function run_data_cleanup(int $retentionDays = 90, int $perNodeLimit = 100): array {
+    $retentionDays = max(30, min(3650, $retentionDays));
     $cutoff = time() - ($retentionDays * 86400);
     $limits = max(1, min(250, $perNodeLimit));
     $removed = ['sms_messages'=>0, 'duplicate_events'=>0, 'checkout_sessions'=>0];
@@ -1682,8 +1683,9 @@ function maybe_run_data_cleanup(): void {
         if (is_file($marker)) { $data = json_decode((string)@file_get_contents($marker), true); $last = (int)($data['at'] ?? 0); }
         if ($last > 0 && time() - $last < 86400) return;
         $settings = fb_get('settings/maintenance');
+        if (!is_array($settings)) $settings = [];
         if (array_key_exists('automatic_cleanup', $settings) && empty($settings['automatic_cleanup'])) return;
-        $days = max(90, min(3650, (int)($settings['cleanup_retention_days'] ?? 365)));
+        $days = max(30, min(3650, (int)($settings['cleanup_retention_days'] ?? 90)));
         $result = run_data_cleanup($days, 250);
         @file_put_contents($marker, json_encode(['at'=>time(),'removed'=>$result]), LOCK_EX);
     } catch (Throwable $e) {
@@ -1956,7 +1958,16 @@ function admin_checkout_page_form(string $csrf, string $action, array $profile =
         <div><label>Checkout brand name</label><input name="brand_name" maxlength="80" value="<?=h((string)$settings['brand_name'])?>" required></div>
         <div><label>Logo URL (HTTPS)</label><input name="logo_url" type="url" value="<?=h((string)$settings['logo_url'])?>" placeholder="https://example.com/logo.png"></div>
       </div>
+      <div class="grid2">
+        <div><label>Home / brand website URL (optional)</label><input name="home_url" type="url" value="<?=h((string)($settings['home_url'] ?? ''))?>" placeholder="https://example.com"></div>
+        <div><label>Support phone (merchant contact)</label><input name="support_phone" maxlength="32" value="<?=h((string)($settings['support_phone'] ?? ''))?>" placeholder="01XXXXXXXXX"></div>
+      </div>
+      <div class="grid2">
+        <div><label>Support WhatsApp number (international digits)</label><input name="support_whatsapp" maxlength="20" value="<?=h((string)($settings['support_whatsapp'] ?? ''))?>" placeholder="8801XXXXXXXXX"></div>
+        <div><label>Support email</label><input name="support_email" type="email" maxlength="180" value="<?=h((string)($settings['support_email'] ?? ''))?>" placeholder="support@example.com"></div>
+      </div>
       <label>Customer payment instructions</label><textarea name="payment_note" rows="2" maxlength="500"><?=h((string)$settings['payment_note'])?></textarea>
+      <p class="sectionnote">Support phone / WhatsApp / email are merchant contact details shown in the Support tab only. Customer phone, email or WhatsApp fields are not collected by checkout.</p>
       <div class="grid3">
         <div><label>SMS wait seconds</label><input type="number" name="wait_seconds" min="0" max="60" value="<?=h((string)$settings['wait_seconds'])?>"></div>
         <div><label>Polling interval ms</label><input type="number" name="poll_interval_ms" min="500" max="3000" value="<?=h((string)$settings['poll_interval_ms'])?>"></div>
@@ -1971,6 +1982,7 @@ function admin_checkout_page_form(string $csrf, string $action, array $profile =
           <label>Display name</label><input name="<?=h($method)?>_display_name" maxlength="40" value="<?=h((string)$methodRow['display_name'])?>">
           <?php foreach (['personal'=>'Personal','agent'=>'Agent'] as $accountType=>$accountLabel): $account=$methodRow['accounts'][$accountType]; ?>
             <div class="checkitem" style="margin-top:10px"><label><input type="checkbox" name="<?=h($method)?>_<?=h($accountType)?>_enabled" <?=!empty($account['enabled'])?'checked':''?>>Enable <?=h($accountLabel)?> account</label></div>
+            <label><?=h($accountLabel)?> account holder name (optional)</label><input name="<?=h($method)?>_<?=h($accountType)?>_holder_name" maxlength="80" value="<?=h((string)($account['holder_name'] ?? ''))?>" placeholder="Account holder / ব্যবসায়ীর নাম">
             <label><?=h($accountLabel)?> receiving number</label><input name="<?=h($method)?>_<?=h($accountType)?>_number" value="<?=h((string)$account['number'])?>" placeholder="01XXXXXXXXX">
             <label>Collector SIM number (optional)</label><input name="<?=h($method)?>_<?=h($accountType)?>_collector_sim_number" value="<?=h((string)$account['collector_sim_number'])?>" placeholder="01XXXXXXXXX or +88017XXXXXXXX"><small class="muted">Optional. Invalid or empty SIM text is ignored; it will not block checkout page creation.</small>
             <label>Customer instruction (optional)</label><input name="<?=h($method)?>_<?=h($accountType)?>_instructions" value="<?=h((string)$account['instructions'])?>" maxlength="500">
@@ -1983,11 +1995,19 @@ function admin_checkout_page_form(string $csrf, string $action, array $profile =
       </div>
       <details style="margin:12px 0 0;padding:13px;border:1px solid #263a55;border-radius:14px;background:#0b1728">
         <summary style="cursor:pointer;font-weight:700">Static Bangla QR settings · Optional</summary>
+        <p class="sectionnote" style="color:#f6c66b">শুধু QR image upload করলেই QR payment স্বয়ংক্রিয়ভাবে যাচাই হয় না। বাস্তব bank/MFS receipt SMS format দিয়ে Android ও PHP parser পরীক্ষা করে তারপর production-এ চালু করুন। পরীক্ষিত sample না থাকলে QR disabled রাখুন। / Validate real provider SMS samples before enabling this option.</p>
         <div style="padding-top:12px">
           <div class="checkitem"><label><input type="checkbox" name="qr_enabled" <?=!empty($settings['bangla_qr']['enabled'])?'checked':''?>>Enable static Bangla QR option</label></div>
           <label>QR Image URL</label><input type="url" name="qr_image_url" value="<?=h((string)$settings['bangla_qr']['image_url'])?>" placeholder="https://example.com/qr.png">
           <label>QR Merchant name</label><input name="qr_merchant_name" maxlength="80" value="<?=h((string)$settings['bangla_qr']['merchant_name'])?>">
           <label>QR instructions</label><textarea name="qr_instructions" rows="2" maxlength="500"><?=h((string)$settings['bangla_qr']['instructions'])?></textarea>
+          <div class="grid2">
+            <div><label>Real SMS test provider</label><select name="qr_test_method"><option value="">Choose provider</option><?php foreach(['bkash'=>'bKash','nagad'=>'Nagad','rocket'=>'Rocket'] as $qrMethod=>$qrLabel):?><option value="<?=h($qrMethod)?>" <?=($settings['bangla_qr']['test_method']??'')===$qrMethod?'selected':''?>><?=h($qrLabel)?></option><?php endforeach;?></select></div>
+            <div><label>Exact incoming SMS sender ID</label><input name="qr_test_sender_id" maxlength="40" value="<?=h((string)($settings['bangla_qr']['test_sender_id']??''))?>" placeholder="e.g. bKash / NAGAD / DBBL"></div>
+          </div>
+          <label>Paste one real incoming QR payment SMS (not OTP)</label><textarea name="qr_test_sms_sample" rows="3" maxlength="1500" placeholder="Paste the exact receipt SMS received by the collector SIM. This sample is tested but not stored."></textarea>
+          <p class="sectionnote">Enable করার সময় server sample-টি incoming credit + Bangla QR + Amount + TxnID হিসেবে parse করবে এবং Sender ID allowlist-এর সঙ্গে মিলাবে। Raw sample save করা হয় না; কেবল test hash ও timestamp রাখা হয়। Provider, sender, QR image বা merchant name বদলালে নতুন real sample test করুন; অন্য page setting বদলালে আগের server-side test evidence রাখা হবে।</p>
+          <?php if(!empty($settings['bangla_qr']['tested_at'])): ?><p class="sectionnote">Last parser sample test: <?=h((string)($settings['bangla_qr']['test_method']??''))?> · <?=h(date('d M Y H:i',(int)$settings['bangla_qr']['tested_at']))?> · <?=h((string)($settings['bangla_qr']['test_sender_id']??''))?></p><?php endif; ?>
         </div>
       </details>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button type="submit"><?= $profileId === '' ? 'Create checkout page' : 'Save page settings' ?></button></div>
@@ -2108,7 +2128,7 @@ function admin_page(): void {
                     $domains[$domain] = $domain;
                 }
                 if (count($domains) > 50) throw new InvalidArgumentException('Maximum 50 allowed domains per checkout page.');
-                $pageSettings = pb_checkout_save_from_post($_POST);
+                $pageSettings = pb_checkout_save_from_post($_POST, is_array($existingProfile['settings'] ?? null) ? $existingProfile['settings'] : []);
                 $enabled = isset($_POST['page_enabled']) && !empty($pageSettings['enabled']);
                 $profileRecord = [
                     'id'=>$pageId,
@@ -2143,7 +2163,8 @@ function admin_page(): void {
                 fb_write('PATCH', $keyPath, ['checkout_profile_ids'=>$profileIds,'checkout_profile_id'=>$singleProfileId,'checkout_profile_updated_at'=>time()]);
                 $_SESSION['flash'] = !$profileIds ? 'Merchant API key now uses the legacy global checkout settings.' : 'Merchant API key assigned to ' . count($profileIds) . ' Checkout Page(s).';
             } elseif ($action === 'save_hosted_checkout') {
-                $hostedConfig = pb_checkout_save_from_post($_POST);
+                $existingHostedConfig = fb_get('settings/hosted_checkout');
+                $hostedConfig = pb_checkout_save_from_post($_POST, is_array($existingHostedConfig) ? $existingHostedConfig : []);
                 fb_write('PUT', 'settings/hosted_checkout', $hostedConfig);
                 $_SESSION['flash'] = 'Hosted Checkout settings saved. New sessions will use the Admin brand, ordered Personal/Agent accounts and payment instructions.';
             } elseif ($action === 'geteway_refund_update') {
@@ -2195,7 +2216,7 @@ function admin_page(): void {
                 if (preg_match('#^app_release/apk/[A-Za-z0-9_-]+$#', $deletePath)) fb_delete($deletePath);
                 $_SESSION['flash'] = 'Version Code ' . (int)$versionCode . ' APK deleted from Firebase. You can upload another release when ready. ';
             } elseif ($action === 'run_cleanup') {
-                $retention = max(90, min(3650, (int)($_POST['retention_days'] ?? 365)));
+                $retention = max(30, min(3650, (int)($_POST['retention_days'] ?? 90)));
                 $removed = run_data_cleanup($retention, 250);
                 fb_write('PATCH', 'settings/maintenance', ['automatic_cleanup'=>isset($_POST['automatic_cleanup']), 'cleanup_retention_days'=>$retention, 'cleanup_updated_at'=>time()]);
                 $_SESSION['flash'] = 'Cleanup done: ' . $removed['sms_messages'] . ' old SMS rows, ' . $removed['duplicate_events'] . ' duplicate event rows and ' . (int)($removed['checkout_sessions'] ?? 0) . ' old checkout sessions removed. Payment transaction history was kept.';
@@ -2725,7 +2746,7 @@ function admin_page(): void {
     
 .quicknav{display:none;max-width:520px;margin:0 0 16px}.quicknav select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--text)}.top{position:sticky;top:0;z-index:30;padding:12px 0;background:rgba(7,13,24,.92);backdrop-filter:blur(16px);border-bottom:1px solid rgba(38,58,85,.55)}.topright form{margin:0}.topright{gap:8px}.panel{min-width:0}.checkout-page-card[hidden]{display:none!important}.panelhead{flex-wrap:wrap}.tablewrap{max-width:100%}.nav a{transition:background .18s ease,color .18s ease,transform .18s ease}.nav a:hover{transform:translateX(2px)}button,.btn{transition:filter .18s ease,transform .18s ease,box-shadow .18s ease}button:hover,.btn:hover{filter:brightness(1.08);box-shadow:0 8px 22px #0003}html.admin-desktop body{overflow-x:auto}html.admin-desktop .shell{min-width:1280px;grid-template-columns:238px minmax(1000px,1fr)}html.admin-desktop .side{position:sticky;top:0;height:100vh}html.admin-desktop .main{max-width:none;width:100%;margin:0}html.admin-desktop .quicknav{display:none}@media(max-width:720px){.nav{display:none}.quicknav{display:block}.side{padding:10px}.top{position:static;align-items:flex-start;flex-direction:column}.topright{width:100%;justify-content:flex-start}.main{padding:14px 12px 42px}.panel{padding:14px}.panelhead{align-items:flex-start}.filter{grid-template-columns:1fr 1fr}.filter .wide{grid-column:1/-1}html.admin-desktop .shell{display:grid;grid-template-columns:238px minmax(1000px,1fr)}html.admin-desktop .nav{display:block}html.admin-desktop .quicknav{display:none}html.admin-desktop .top{position:sticky;flex-direction:row;align-items:center}html.admin-desktop .topright{width:auto}}@media(prefers-reduced-motion:reduce){.nav a,button,.btn{transition:none!important}}
 .checkout-create-panel>summary{color:#34c7a2}.checkout-binding-box{grid-column:1/-1;border:1px solid var(--line);background:#0b1728;border-radius:13px;padding:12px}.checkout-binding-box>.checkgrid{margin:8px 0}.checkout-binding-box .checkout-page-assignment{max-height:190px;overflow:auto;padding:4px}.checkout-binding-box .checkitem{padding:9px}.checkout-binding-box small.muted{font-size:10px}.checkout-page-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}.checkout-page-grid .checkout-page-card{margin:0}.checkout-page-card{transition:border-color .15s,transform .15s}.checkout-page-card:hover{border-color:#385274}.checkout-page-card[hidden]{display:none!important}
-</style></head><body><div class="shell"><aside class="side"><div class="brand"><div class="logo">PB</div><div><strong>PAYMENT GATEWAY</strong></div></div><nav class="nav"><?php foreach ($tabs as $id=>$label): $icons=['overview'=>'◫','sim'=>'▤','transactions'=>'⌕','unverified'=>'◷','monitor'=>'⌁','duplicates'=>'≋','sms'=>'▣','api'=>'⌘','endpoints'=>'⌘','payments'=>'৳','pages'=>'▣','geteway'=>'৳','devices'=>'▦','logs'=>'⚠','data'=>'◈','updates'=>'⇧','settings'=>'⚙']; ?><a class="<?= $tab===$id?'active':'' ?>" href="/admin?tab=<?=h($id)?>&amp;month=<?=h($month)?>&amp;period=<?=h($period)?>&amp;year=<?=h((string)$reportYear)?>"><span class="ico"><?=$icons[$id]?></span><?=h($label)?></a><?php endforeach; ?></nav></aside><main class="main"><header class="top"><div><?php if($tab==='overview'): ?><div class="eyebrow">PAYMENT OPERATIONS / BD</div><?php endif; ?><h1><?=h($tabs[$tab])?></h1><div class="sub"><?php if(in_array($tab,['overview','sim','transactions','monitor'],true)): ?>Selected period: <?=h($periodLabel)?> · Asia/Dhaka<?php endif; ?><?php if($tab==='overview' && $publicBaseUrl!==''): ?> · Service URL: <?=h($publicBaseUrl)?><?php endif; ?></div></div><div class="topright"><span class="badge" id="backendBuildMarker">BACKEND v4.9.0</span><?=$badge($paymentUrlReady?'PUBLIC URL READY':'PUBLIC URL REQUIRED',$paymentUrlReady)?><button type="button" class="secondary small" id="layoutModeToggle" aria-pressed="false">Desktop view</button><?php if($tab==='overview'): ?><a class="btn secondary small" href="/api/health" target="_blank" rel="noopener">API HEALTH</a><?=$badge(config_ready() && $paymentUrlReady?'GATEWAY READY':(config_ready()?'PAYMENT URL CONFIG REQUIRED':'CONFIG REQUIRED'),config_ready() && $paymentUrlReady)?><?php endif; ?><form method="post"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><button class="secondary small">Sign out</button></form></div></header><div class="quicknav"><select aria-label="Admin section" onchange="if(this.value)location.href=this.value"><?php foreach($tabs as $navId=>$navLabel):?><option value="/admin?tab=<?=h($navId)?>" <?=$tab===$navId?'selected':''?>><?=h($navLabel)?></option><?php endforeach;?></select></div>
+</style></head><body><div class="shell"><aside class="side"><div class="brand"><div class="logo">PB</div><div><strong>PAYMENT GATEWAY</strong></div></div><nav class="nav"><?php foreach ($tabs as $id=>$label): $icons=['overview'=>'◫','sim'=>'▤','transactions'=>'⌕','unverified'=>'◷','monitor'=>'⌁','duplicates'=>'≋','sms'=>'▣','api'=>'⌘','endpoints'=>'⌘','payments'=>'৳','pages'=>'▣','geteway'=>'৳','devices'=>'▦','logs'=>'⚠','data'=>'◈','updates'=>'⇧','settings'=>'⚙']; ?><a class="<?= $tab===$id?'active':'' ?>" href="/admin?tab=<?=h($id)?>&amp;month=<?=h($month)?>&amp;period=<?=h($period)?>&amp;year=<?=h((string)$reportYear)?>"><span class="ico"><?=$icons[$id]?></span><?=h($label)?></a><?php endforeach; ?></nav></aside><main class="main"><header class="top"><div><?php if($tab==='overview'): ?><div class="eyebrow">PAYMENT OPERATIONS / BD</div><?php endif; ?><h1><?=h($tabs[$tab])?></h1><div class="sub"><?php if(in_array($tab,['overview','sim','transactions','monitor'],true)): ?>Selected period: <?=h($periodLabel)?> · Asia/Dhaka<?php endif; ?><?php if($tab==='overview' && $publicBaseUrl!==''): ?> · Service URL: <?=h($publicBaseUrl)?><?php endif; ?></div></div><div class="topright"><span class="badge" id="backendBuildMarker">BACKEND v4.9.1</span><?=$badge($paymentUrlReady?'PUBLIC URL READY':'PUBLIC URL REQUIRED',$paymentUrlReady)?><button type="button" class="secondary small" id="layoutModeToggle" aria-pressed="false">Desktop view</button><?php if($tab==='overview'): ?><a class="btn secondary small" href="/api/health" target="_blank" rel="noopener">API HEALTH</a><?=$badge(config_ready() && $paymentUrlReady?'GATEWAY READY':(config_ready()?'PAYMENT URL CONFIG REQUIRED':'CONFIG REQUIRED'),config_ready() && $paymentUrlReady)?><?php endif; ?><form method="post"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><button class="secondary small">Sign out</button></form></div></header><div class="quicknav"><select aria-label="Admin section" onchange="if(this.value)location.href=this.value"><?php foreach($tabs as $navId=>$navLabel):?><option value="/admin?tab=<?=h($navId)?>" <?=$tab===$navId?'selected':''?>><?=h($navLabel)?></option><?php endforeach;?></select></div>
     <?php if ($tab !== 'overview'): ?><div class="row" style="margin:-8px 0 16px"><a class="btn secondary small" href="/admin?tab=overview&amp;period=<?=h($period)?>&amp;month=<?=h($month)?>&amp;year=<?=h((string)$reportYear)?>">← Overview</a><button type="button" class="secondary small" onclick="if(history.length>1){history.back();}else{location.href='/admin?tab=overview';}">Back</button></div><?php endif; ?>
     <?php if ($flash !== ''): ?><div class="notice"><?=h($flash)?></div><?php endif; ?>
     <?php if ($newAppKey !== ''): ?><div class="notice"><b>New App Upload Key — copy now</b><div class="keybox" id="freshappkey"><?=h($newAppKey)?></div><button class="small" onclick="copyTextValue(document.getElementById('freshappkey').innerText)">Copy key</button><p>One key may be entered on many phones. After this notice closes, use Copy key in the active key list whenever needed.</p></div><?php endif; ?>
@@ -2812,7 +2833,7 @@ Content-Type: application/json
 Authorization: Bearer PBM_MERCHANT_KEY
 Content-Type: application/json
 
-{"checkout_page":"main-store","order_id":"ORDER-1001","amount":250,"currency":"BDT","full_name":"Customer","mobile_number":"01712345678","user_id":"USER-1001","return_url":"https://merchant.example/return","cancel_url":"https://merchant.example/cancel","webhook_url":"https://merchant.example/webhook","metadata":{"cart_id":"CART-1001"}}</div><div class="keybox">POST <?=h($publicBaseUrl)?>/api/geteway/transaction-status
+{"checkout_page":"main-store","order_id":"ORDER-1001","amount":250,"currency":"BDT","full_name":"Customer","user_id":"USER-1001","return_url":"https://merchant.example/return","cancel_url":"https://merchant.example/cancel","webhook_url":"https://merchant.example/webhook","metadata":{"cart_id":"CART-1001"}}</div><div class="keybox">POST <?=h($publicBaseUrl)?>/api/geteway/transaction-status
 Authorization: Bearer PBM_MERCHANT_KEY
 Content-Type: application/json
 
@@ -2879,7 +2900,6 @@ $payload = [
     'amount' => (float)$order['total_amount'],
     'currency' => 'BDT',
     'full_name' => (string)$order['customer_name'],
-    'mobile_number' => (string)$order['mobile'],
     'return_url' => 'https://merchant.example/payment-return',
     'cancel_url' => 'https://merchant.example/payment-cancel',
     'webhook_url' => 'https://merchant.example/payment-webhook',
@@ -2992,7 +3012,6 @@ Content-Type: application/json
   "amount": 125.00,
   "currency": "BDT",
   "full_name": "Test Customer",
-  "mobile_number": "01712345678",
   "return_url": "https://merchant.example/payment-return",
   "cancel_url": "https://merchant.example/payment-cancel",
   "metadata": {"environment":"dry-run"}
@@ -3013,7 +3032,6 @@ Content-Type: application/json
   "amount": 450.00,
   "currency": "BDT",
   "full_name": "Customer Name",
-  "mobile_number": "01712345678",
   "return_url": "https://merchant.example/payment-return",
   "cancel_url": "https://merchant.example/payment-cancel",
   "webhook_url": "https://merchant.example/payment-webhook",
@@ -3070,8 +3088,6 @@ Content-Type: application/json
   "amount": 450,
   "currency": "BDT",
   "full_name": "Customer Name",
-  "email_address": "customer@example.com",
-  "mobile_number": "01712345678",
   "user_id": "USER-1001",
   "return_url": "https://merchant.example/payment-return",
   "cancel_url": "https://merchant.example/payment-cancel",
@@ -3099,7 +3115,7 @@ Content-Type: application/json
       <section class="panel"><div class="panelhead"><h2>Recent Geteway Payments</h2><span class="badge"><?=number_format(count($getewayPayments))?> records</span></div><div class="tablewrap"><table><thead><tr><th>Created</th><th>Checkout Page</th><th>Order</th><th>pp_id hint</th><th>User ID</th><th>Amount</th><th>Status</th><th>Method</th><th>TxnID</th><th>Refund</th></tr></thead><tbody><?php if (!$getewayPayments): ?><tr><td colspan="10" class="empty">No Geteway payments yet. Create a Checkout Page and assign a PBM key.</td></tr><?php else: foreach ($getewayPayments as $paymentRow): if (!is_array($paymentRow)) continue; ?><tr><td><?=!empty($paymentRow['created_at'])?h(date('d/m/Y H:i',(int)$paymentRow['created_at'])):'—'?></td><td><?=h((string)($paymentRow['checkout_profile_slug']??'Legacy'))?></td><td><?=h((string)($paymentRow['order_id']??''))?></td><td><code><?=h((string)($paymentRow['pp_id_hint']??''))?></code></td><td><?=h((string)($paymentRow['user_id']??''))?></td><td><?=h(money((float)($paymentRow['amount']??0)))?></td><td><?=$badge(strtoupper((string)($paymentRow['status']??'unknown')),($paymentRow['status']??'')==='completed')?></td><td><?=h(strtoupper((string)($paymentRow['verified_method']??'')))?></td><td><?=h((string)($paymentRow['verified_txn_id']??''))?></td><td><?=h((string)($paymentRow['refund_status']??'—'))?></td></tr><?php endforeach; endif; ?></tbody></table></div></section>
       <section class="panel"><div class="panelhead"><h2>Refund Requests</h2><span class="badge warn"><?=number_format(count($getewayRefunds))?> requests</span></div><p>Refunds on bKash, Nagad and Rocket are not automatically transferred by this API. The endpoint creates a request; Admin must manually send the refund through the relevant MFS app, then mark it completed with the real refund reference.</p><div class="tablewrap"><table><thead><tr><th>Created</th><th>Refund ID</th><th>Order</th><th>Amount</th><th>Reason</th><th>Status</th><th>Admin action</th></tr></thead><tbody><?php if (!$getewayRefunds): ?><tr><td colspan="7" class="empty">No refund requests.</td></tr><?php else: foreach ($getewayRefunds as $refundHash=>$refundRow): if (!is_array($refundRow)) continue; ?><tr><td><?=!empty($refundRow['created_at'])?h(date('d/m/Y H:i',(int)$refundRow['created_at'])):'—'?></td><td><code><?=h((string)($refundRow['refund_id']??''))?></code></td><td><?=h((string)($refundRow['order_id']??''))?></td><td><?=h(money((float)($refundRow['amount']??0)))?></td><td class="wrap-cell"><?=h((string)($refundRow['reason']??''))?></td><td><?=$badge(strtoupper((string)($refundRow['status']??'unknown')),($refundRow['status']??'')==='refunded')?></td><td><?php if(($refundRow['status']??'')==='requested'): ?><details><summary>Process</summary><form method="post" style="min-width:220px;margin-top:8px"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="geteway_refund_update"><input type="hidden" name="refund_hash" value="<?=h((string)$refundHash)?>"><label>Refund reference (required if refunded)</label><input name="refund_reference" maxlength="100"><label>Note / reason</label><input name="refund_note" maxlength="300" required><div class="row"><button class="small" name="refund_status" value="refunded">Mark refunded</button><button class="danger small" name="refund_status" value="rejected">Reject</button></div></form></details><?php else: ?><span class="muted"><?=h((string)($refundRow['admin_note']??''))?></span><?php endif; ?></td></tr><?php endforeach; endif; ?></tbody></table></div></section>
     <?php elseif ($tab === 'settings'): ?>
-      <div class="grid2"><section class="panel"><h2>Verification rules</h2><p>Enabled rules are ANDed together. Txn ID always locates the canonical transaction record, even if its comparison switch is turned off.</p><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="save_verification"><div class="checkgrid"><?php foreach(['verify_number'=>'Sender number','verify_amount'=>'Amount','verify_txn_id'=>'Transaction ID','verify_method'=>'Payment method'] as $field=>$label):?><div class="checkitem"><label><input type="checkbox" name="<?=$field?>" <?=!empty($verification[$field])?'checked':''?>><?=h($label)?></label></div><?php endforeach;?></div><label>Wait for SMS sync (seconds, 0–60)</label><input type="number" name="wait_seconds" min="0" max="60" value="<?=h((string)$verification['wait_seconds'])?>"><label>Firebase polling interval (ms, 150–3000)</label><input type="number" name="poll_interval_ms" min="150" max="3000" step="50" value="<?=h((string)$verification['poll_interval_ms'])?>"><label>Default API Requests / Minute (10–6000 · per-key value overrides this)</label><input type="number" name="default_rate_limit_per_min" min="10" max="6000" value="<?=h((string)($verification['default_rate_limit_per_min']??6000))?>"><button style="margin-top:13px">Save verification settings</button></form></section><section class="panel"><h2>Automatic Data Cleanup</h2><p>Only old raw SMS messages and duplicate-event detail rows are eligible. Canonical payment_transactions, TxnID indexes, API keys and aggregates are never deleted.</p><?php $maintenanceSettings = []; try { $maintenanceSettings = fb_get('settings/maintenance'); } catch (Throwable $ignored) {} ?><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="run_cleanup"><label>Keep data for at least (days · minimum 90)</label><input type="number" min="90" max="3650" name="retention_days" value="<?=h((string)($maintenanceSettings['cleanup_retention_days']??365))?>"><div class="checkitem"><label><input type="checkbox" name="automatic_cleanup" <?=!array_key_exists('automatic_cleanup',$maintenanceSettings)||!empty($maintenanceSettings['automatic_cleanup'])?'checked':''?>>Enable daily automatic cleanup</label></div><button style="margin-top:10px">Save &amp; Run Cleanup</button></form></section></div>
+      <div class="grid2"><section class="panel"><h2>Verification rules</h2><p>Enabled rules are ANDed together. Txn ID always locates the canonical transaction record, even if its comparison switch is turned off.</p><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="save_verification"><div class="checkgrid"><?php foreach(['verify_number'=>'Sender number','verify_amount'=>'Amount','verify_txn_id'=>'Transaction ID','verify_method'=>'Payment method'] as $field=>$label):?><div class="checkitem"><label><input type="checkbox" name="<?=$field?>" <?=!empty($verification[$field])?'checked':''?>><?=h($label)?></label></div><?php endforeach;?></div><label>Wait for SMS sync (seconds, 0–60)</label><input type="number" name="wait_seconds" min="0" max="60" value="<?=h((string)$verification['wait_seconds'])?>"><label>Firebase polling interval (ms, 150–3000)</label><input type="number" name="poll_interval_ms" min="150" max="3000" step="50" value="<?=h((string)$verification['poll_interval_ms'])?>"><label>Default API Requests / Minute (10–6000 · per-key value overrides this)</label><input type="number" name="default_rate_limit_per_min" min="10" max="6000" value="<?=h((string)($verification['default_rate_limit_per_min']??6000))?>"><button style="margin-top:13px">Save verification settings</button></form></section><section class="panel"><h2>Automatic Data Cleanup</h2><p>Only old raw SMS messages and duplicate-event detail rows are eligible. Canonical payment_transactions, TxnID indexes, API keys and aggregates are never deleted.</p><?php $maintenanceSettings = []; try { $maintenanceSettings = fb_get('settings/maintenance'); } catch (Throwable $ignored) {} ?><form method="post"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><input type="hidden" name="action" value="run_cleanup"><label>Raw SMS / duplicate detail retention (days · minimum 30)</label><input type="number" min="30" max="3650" name="retention_days" value="<?=h((string)($maintenanceSettings['cleanup_retention_days']??90))?>"><div class="checkitem"><label><input type="checkbox" name="automatic_cleanup" <?=!array_key_exists('automatic_cleanup',$maintenanceSettings)||!empty($maintenanceSettings['automatic_cleanup'])?'checked':''?>>Enable daily automatic cleanup</label></div><button style="margin-top:10px">Save &amp; Run Cleanup</button></form></section></div>
     <?php endif; ?>
     </main></div><script>function copyTextValue(value){var ok=function(){alert('Copied to clipboard');};if(navigator.clipboard&&window.isSecureContext){navigator.clipboard.writeText(value).then(ok).catch(function(){fallback();});}else fallback();function fallback(){var t=document.createElement('textarea');t.value=value;t.style.position='fixed';t.style.opacity='0';document.body.appendChild(t);t.select();try{if(document.execCommand('copy'))ok();else alert('Copy unavailable. Select and copy the key manually.');}catch(e){alert('Copy unavailable. Select and copy the key manually.');}document.body.removeChild(t);}}function copyAdminSecret(button){copyTextValue(button.dataset.secret||'');var old=button.textContent;button.textContent='Copy key';setTimeout(function(){button.textContent=old;},1200);}</script><script>(function(){var root=document.documentElement;var button=document.getElementById('layoutModeToggle');var mode='auto';try{mode=localStorage.getItem('paymentGatewayAdminLayout')||'auto';}catch(e){}function apply(){root.classList.toggle('admin-desktop',mode==='desktop');if(button){button.textContent=mode==='desktop'?'Responsive view':'Desktop view';button.setAttribute('aria-pressed',mode==='desktop'?'true':'false');}}apply();if(button)button.addEventListener('click',function(){mode=mode==='desktop'?'auto':'desktop';try{localStorage.setItem('paymentGatewayAdminLayout',mode);}catch(e){}apply();});})();</script></body></html><?php
 }

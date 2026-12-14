@@ -1,4 +1,4 @@
-# Payment Gateway API Guide 4.9.0
+# Payment Gateway API Guide 4.9.1
 
 Base URL: `https://payment-gateway.go.altare.global`
 
@@ -76,8 +76,6 @@ JSON body:
   "amount": 450.00,
   "currency": "BDT",
   "full_name": "Customer Name",
-  "email_address": "customer@example.com",
-  "mobile_number": "01712345678",
   "return_url": "https://merchant.example/payment-return",
   "cancel_url": "https://merchant.example/payment-cancel",
   "webhook_url": "https://merchant.example/payment-webhook",
@@ -89,7 +87,7 @@ JSON body:
 }
 ```
 
-Required: `order_id`, `amount`, customer name এবং স্পষ্ট `user_id`। `user_id` কখনো `order_id` থেকে অনুমান করা হয় না। Merchant site-এর backend-এ লগইন করা user-এর ID নিজের session/database থেকে নিতে হবে। Currency is currently BDT only. `full_name`/`customer_name`, `email_address`/`customer_email`, and `mobile_number`/`customer_mobile` aliases are accepted. Email/mobile are optional; supplied Bangladesh mobile numbers are normalized and validated. `order_id` may also be provided as `metadata.order_id`.
+Required: `order_id`, `amount`, customer name এবং স্পষ্ট `user_id`। `user_id` কখনো `order_id` থেকে অনুমান করা হয় না। Merchant site-এর backend-এ লগইন করা user-এর ID নিজের session/database থেকে নিতে হবে। Currency is currently BDT only. `full_name`/`customer_name` alias accepted. Customer phone, email and WhatsApp data are deliberately discarded and are not stored or sent in the paid webhook; merchant support contacts are configured separately in Admin → Checkout Pages. `order_id` may also be provided as `metadata.order_id`.
 
 Merchant server must calculate the amount from its own trusted order/cart database. Never accept an amount supplied only by browser JavaScript. Do not reuse an order ID for a different amount, user, customer, page or callback configuration.
 
@@ -145,7 +143,6 @@ Request example:
   "amount": 250.00,
   "currency": "BDT",
   "customer_name": "Customer Name",
-  "customer_mobile": "01712345678",
   "description": "Wallet deposit",
   "metadata": {"source": "telegram", "chat_user_id": "778899"},
   "return_url": "https://merchant.example/payment-return",
@@ -322,8 +319,6 @@ $order = [
     'amount' => 450.00,
     'currency' => 'BDT',
     'full_name' => 'Customer Name',
-    'email_address' => 'customer@example.com',
-    'mobile_number' => '01712345678',
     'return_url' => 'https://merchant.example/payment-return',
     'cancel_url' => 'https://merchant.example/payment-cancel',
     'webhook_url' => 'https://merchant.example/payment-webhook',
@@ -412,7 +407,6 @@ Content-Type: application/json
   "amount": 125.00,
   "currency": "BDT",
   "full_name": "Test Customer",
-  "mobile_number": "01712345678",
   "return_url": "https://merchant.example/payment-return",
   "cancel_url": "https://merchant.example/payment-cancel",
   "metadata": {"environment": "dry-run"}

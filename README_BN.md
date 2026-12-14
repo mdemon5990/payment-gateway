@@ -1,4 +1,4 @@
-# Payment Gateway Backend 4.9.0
+# Payment Gateway Backend 4.9.1
 
 PHP 8.3 + Apache + Firebase Realtime Database backend for the Android bKash/Nagad/Rocket SMS collector, PBV verification, multi-merchant hosted checkout pages, first-party Geteway APIs and signed merchant webhooks.
 
@@ -68,3 +68,9 @@ Merchant history: `GET /api/geteway/transaction-history?checkout_page=your-page&
 ## Single customer Payment URL
 
 `POST /api/geteway/create-payment` returns one full, unique `payment_url` (`/pay?trackingNumber={trackingNumber}`). Use this exact link in Telegram Inline Keyboard, website or app. GET opens the page. The checkout page polls status and submits TxnID verification through the same URL path using `X-PB-Checkout-Action`; no separate customer verification URL is required. A static page URL without a payment token cannot represent an individual order or amount.
+
+### v4.9.1 Checkout notes
+- একই unique `payment_url` Website redirect, Telegram URL button এবং Android `Intent.ACTION_VIEW` দিয়ে default browser-এ খুলুন; client-এ আলাদা checkout form বা PBM key রাখবেন না।
+- Admin-এর প্রতিটি Checkout Page-এ আলাদা logo, Support contact, provider/account number, holder name, instruction, sender allowlist এবং timing সেট করা যায়। Existing payment session পুরোনো settings snapshot রাখে; নতুন settings নতুন link-এ প্রযোজ্য।
+- Static Bangla QR default disabled। Enable করতে allowlisted sender ID এবং actual incoming receipt SMS parser test লাগবে। এই release-এ কোনো live provider sample দিয়ে production QR compatibility নিশ্চিত করা হয়নি।
+- Standard customer phone/email fields API থেকে discard হয়; merchant support contact আলাদা। Custom metadata-তে customer contact data দেবেন না।

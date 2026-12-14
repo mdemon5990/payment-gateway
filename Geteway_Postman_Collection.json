@@ -1,13 +1,13 @@
 {
   "info": {
-    "name": "Payment Gateway API v4.8.9 — Single Payment URL",
-    "description": "First-party Firebase-backed hosted checkout with multi-page PBM key selection. Each create response returns one /pay/{pp_id} customer URL; the same URL opens checkout, returns public status with X-PB-Checkout-Action: status and accepts TxnID verification with POST X-PB-Checkout-Action: verify. Includes a safe PBM-authenticated dry-run request; dry-run does not create a payment session or index (normal rate-limit counters may update). Keep secrets in local/current values only.",
+    "name": "Payment Gateway API v4.9.0 — Unique TrackingNumber Checkout",
+    "description": "Create Payment returns one random trackingNumber in the GET URL. This token is bound in Firebase to the merchant key, checkout page, invoice/order ID, authenticated user ID and amount. The exact same /pay?trackingNumber=... URL opens checkout, polls status and submits TxnID verification. Keep PBM keys server-side.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     {
       "key": "baseUrl",
-      "value": "https://sg-sgp04.altare.global:25168"
+      "value": "https://payment-gateway.go.altare.global"
     },
     {
       "key": "pbmKey",
@@ -23,7 +23,7 @@
     },
     {
       "key": "ppId",
-      "value": "REPLACE_WITH_64_CHARACTER_PP_ID"
+      "value": "REPLACE_WITH_64_CHARACTER_TRACKING_NUMBER"
     },
     {
       "key": "trxId",
@@ -119,7 +119,7 @@
             ],
             "body": {
               "mode": "raw",
-              "raw": "{\n  \"checkout_page\": \"main-store\",\n  \"order_id\": \"{{orderId}}\",\n  \"user_id\": \"USER-1001\",\n  \"amount\": 450.0,\n  \"currency\": \"BDT\",\n  \"full_name\": \"Customer Name\",\n  \"email_address\": \"customer@example.com\",\n  \"mobile_number\": \"01712345678\",\n  \"return_url\": \"https://merchant.example/payment-return\",\n  \"cancel_url\": \"https://merchant.example/payment-cancel\",\n  \"webhook_url\": \"https://merchant.example/payment-webhook\",\n  \"description\": \"Order payment\",\n  \"metadata\": {\n    \"cart_id\": \"CART-1001\"\n  }\n}"
+              "raw": "{\n  \"checkout_page\": \"main-store\",\n  \"invoice_id\": \"{{orderId}}\",\n  \"user_id\": \"USER-1001\",\n  \"amount\": 450.0,\n  \"currency\": \"BDT\",\n  \"full_name\": \"Customer Name\",\n  \"email_address\": \"customer@example.com\",\n  \"mobile_number\": \"01712345678\",\n  \"return_url\": \"https://merchant.example/payment-return\",\n  \"cancel_url\": \"https://merchant.example/payment-cancel\",\n  \"webhook_url\": \"https://merchant.example/payment-webhook\",\n  \"description\": \"Order payment\",\n  \"metadata\": {\n    \"cart_id\": \"CART-1001\"\n  }\n}"
             },
             "url": "{{baseUrl}}/api/geteway/create-payment"
           }
@@ -252,7 +252,7 @@
           "request": {
             "method": "GET",
             "header": [],
-            "url": "{{baseUrl}}/pay/{{ppId}}",
+            "url": "{{baseUrl}}/pay?trackingNumber={{ppId}}",
             "description": "This is the exact payment_url returned by Create Payment. Open it in a browser or use it in Telegram, a website or an app."
           },
           "response": []
@@ -271,7 +271,7 @@
                 "value": "status"
               }
             ],
-            "url": "{{baseUrl}}/pay/{{ppId}}",
+            "url": "{{baseUrl}}/pay?trackingNumber={{ppId}}",
             "description": "Internal customer-safe status polling through the same exact URL used to open checkout."
           },
           "response": []
@@ -298,7 +298,7 @@
               "mode": "raw",
               "raw": "{\n  \"account_id\": \"ACCOUNT_ID_FROM_CHECKOUT\",\n  \"txn_id\": \"{{trxId}}\"\n}"
             },
-            "url": "{{baseUrl}}/pay/{{ppId}}",
+            "url": "{{baseUrl}}/pay?trackingNumber={{ppId}}",
             "description": "Checkout submits the selected account and customer TxnID to the same payment URL. Paid is only recorded after the incoming SMS/Firebase match."
           },
           "response": []
@@ -325,7 +325,7 @@
               "mode": "raw",
               "raw": "{}"
             },
-            "url": "{{baseUrl}}/pay/{{ppId}}",
+            "url": "{{baseUrl}}/pay?trackingNumber={{ppId}}",
             "description": "Cancel an open session through the same payment URL."
           },
           "response": []

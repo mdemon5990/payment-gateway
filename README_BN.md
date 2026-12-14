@@ -1,4 +1,4 @@
-# Payment Gateway Backend 4.8.9
+# Payment Gateway Backend 4.9.0
 
 PHP 8.3 + Apache + Firebase Realtime Database backend for the Android bKash/Nagad/Rocket SMS collector, PBV verification, multi-merchant hosted checkout pages, first-party Geteway APIs and signed merchant webhooks.
 
@@ -26,7 +26,7 @@ Create multiple Checkout Pages in Admin → Checkout Pages. Each page has its ow
 - `POST /api/geteway/v2/transaction-status` (v2 TxnID lookup)
 - `POST /api/geteway/cancel-payment`
 - `POST /api/geteway/refund-payment` (manual refund request)
-- `GET /pay/{pp_id}` (one customer link; same path handles internal status/verify/cancel actions)
+- `GET /pay?trackingNumber={trackingNumber}` (one random tracking token per invoice/session; same URL handles internal status/verify/cancel actions)
 
 The merchant system redirects to the returned `payment_url` (the `checkout_url` alias has the same value for backwards compatibility). Payment completion is confirmed from the existing Firebase SMS transaction match; browser return alone is not proof of payment. Webhooks use HMAC SHA-256 signatures and a retryable Firebase outbox.
 
@@ -46,7 +46,7 @@ Run `php -l` on all runtime/test PHP files, then run the included SMS parser, ra
 
 ## Customer status on the single Payment URL
 
-The customer checkout polls `GET /pay/{pp_id}` with `X-PB-Checkout-Action: status` and submits TxnID to `POST /pay/{pp_id}` with `X-PB-Checkout-Action: verify`. These are internal actions on the same exact Payment URL that opened the page. They expose only customer-safe session details; merchants must use PBM-authenticated status or the signed `payment.paid` webhook before fulfilling an order. The old `/api/checkout/public-status` remains only for backward compatibility.
+The customer checkout polls `GET /pay?trackingNumber={trackingNumber}` with `X-PB-Checkout-Action: status` and submits TxnID to `POST /pay?trackingNumber={trackingNumber}` with `X-PB-Checkout-Action: verify`. These are internal actions on the same exact Payment URL that opened the page. They expose only customer-safe session details; merchants must use PBM-authenticated status or the signed `payment.paid` webhook before fulfilling an order. The old `/api/checkout/public-status` remains only for backward compatibility.
 
 ## Read-only API dry run
 
@@ -67,4 +67,4 @@ Merchant history: `GET /api/geteway/transaction-history?checkout_page=your-page&
 
 ## Single customer Payment URL
 
-`POST /api/geteway/create-payment` returns one full, unique `payment_url` (`/pay/{pp_id}`). Use this exact link in Telegram Inline Keyboard, website or app. GET opens the page. The checkout page polls status and submits TxnID verification through the same URL path using `X-PB-Checkout-Action`; no separate customer verification URL is required. A static page URL without a payment token cannot represent an individual order or amount.
+`POST /api/geteway/create-payment` returns one full, unique `payment_url` (`/pay?trackingNumber={trackingNumber}`). Use this exact link in Telegram Inline Keyboard, website or app. GET opens the page. The checkout page polls status and submits TxnID verification through the same URL path using `X-PB-Checkout-Action`; no separate customer verification URL is required. A static page URL without a payment token cannot represent an individual order or amount.

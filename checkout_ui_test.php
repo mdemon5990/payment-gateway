@@ -21,6 +21,6 @@ $assert(str_contains($checkout, 'Network/server error') && str_contains($checkou
 $assert(str_contains($checkout, '@media(max-width:760px)') && str_contains($checkout, 'grid-template-columns:minmax(0,1.45fr)'), 'responsive mobile and desktop layouts are present');
 $assert(str_contains($checkout, 'pb_checkout_return_link((string)($record[\'return_url\'] ?? \'\'), $token, \'success\', $orderId)'), 'merchant return URL is prepared for later paid-only redirect');
 $assert(str_contains($admin, 'class="page-index"') && str_contains($admin, 'Edit logo, numbers &amp; methods'), 'Admin checkout pages are numbered and individually editable');
-$assert(str_contains($admin, "\$publicBaseUrl.'/pay/{pp_id}'") && str_contains($admin, 'Generated Payment URLs'), 'Admin shows the one URL pattern and generated customer payment links');
+$assert(str_contains($admin, "\$publicBaseUrl.'/pay?trackingNumber={trackingNumber}'") && str_contains($admin, 'Generated Payment URLs'), 'Admin shows the one URL pattern and generated customer payment links');
 $assert(str_contains($admin, 'api/geteway/test-request') && str_contains($admin, 'X-PB-Checkout-Action: status'), 'Admin documents dry-run and live checkout status endpoints');
 echo 'PASS: ' . $assertions . ' checkout UI, paid-return, responsiveness and Admin page assertions.' . PHP_EOL;

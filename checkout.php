@@ -601,7 +601,7 @@ function pb_checkout_cancel_session(string $sessionHash, bool $admin = false): a
 
 
 function pb_checkout_payment_url(string $baseUrl, array $session, string $token): string {
-    return rtrim($baseUrl, '/') . '/pay/' . $token;
+    return rtrim($baseUrl, '/') . '/pay?trackingNumber=' . rawurlencode($token);
 }
 
 function pb_checkout_merchant_order_index_path(string $keyHash, string $orderId, string $profileId = '', bool $pageScoped = false): string {
@@ -1112,6 +1112,7 @@ function pb_checkout_page(string $token): void {
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     header('Pragma: no-cache');
     header('Referrer-Policy: no-referrer');
+    header('X-Robots-Tag: noindex, nofollow, noarchive');
     header('Content-Type: text/html; charset=utf-8');
     $session = [];
     try { $session = pb_checkout_get_session($token); } catch (Throwable $e) { $session = []; }
@@ -1242,11 +1243,12 @@ button,input{font:inherit}button{touch-action:manipulation}#checkout-root{width:
       <div class="summary-merchant"><?=h($brand)?></div>
       <?php if ($description !== ''): ?><div class="summary-description"><?=h($description)?></div><?php endif; ?>
       <div class="summary-divider"></div>
-      <div class="summary-row"><span>Order ID</span><strong><?=h($orderId!==''?$orderId:'—')?></strong></div>
+      <div class="summary-row"><span>Invoice / Order ID</span><strong><?=h($orderId!==''?$orderId:'—')?></strong></div>
       <?php if ($customerName!==''): ?><div class="summary-row"><span>Customer</span><strong><?=h($customerName)?></strong></div><?php endif; ?>
       <?php if ($externalUserId!==''): ?><div class="summary-row"><span>User ID</span><strong><?=h($externalUserId)?></strong></div><?php endif; ?>
       <div class="summary-row amount"><span>Total</span><strong>৳<?=h(money($amount))?></strong></div>
       <div class="summary-divider"></div>
+      <div class="summary-row"><span>Payment reference</span><strong><code><?=h(substr((string)($record['session_hash_hint']??hash('sha256',$token)),0,12))?></code></strong></div>
       <div class="summary-row"><span>Payment status</span><strong><span class="summary-status <?= $status==='paid'?'paid':'' ?>" id="summaryStatus"><?=h(strtoupper($status))?></span></strong></div>
       <div class="summary-row"><span>Expires</span><strong id="expiryText" data-expires="<?=h((string)$expiresAt)?>"><?=$expiresAt>0?h(date('d M Y, H:i',(int)$expiresAt)):'—'?></strong></div>
       <?php if (!empty($record['verified_txn_id'])): ?><div class="summary-row"><span>TxnID</span><strong><?=h((string)$record['verified_txn_id'])?></strong></div><?php endif; ?>
@@ -1270,7 +1272,7 @@ var accountButtons=[].slice.call(document.querySelectorAll('.account-choice'));
 var verifyButton=document.getElementById('verifyPayment'),notice=document.getElementById('pageNotice');
 var selectedMethod='',selected=null,pollTimer=null,pollCount=0,polling=false,statusOnlyRetry=false,paidShown=false,expiresAt=Number((document.getElementById('expiryText')||{}).dataset&&document.getElementById('expiryText').dataset.expires||0);
 var optionMap={};options.forEach(function(o){optionMap[o.id]=o;});
-var paymentResourceUrl=window.location.pathname;
+var paymentResourceUrl=window.location.pathname+window.location.search;
 var checkoutActionHeader='X-PB-Checkout-Action';
 function showNotice(message,kind){notice.hidden=false;notice.className='notice'+(kind?' '+kind:'');notice.textContent=message;}
 function setLive(title,message,kind){var el=document.getElementById('liveStatus');el.className='live-status'+(kind?' '+kind:'');document.getElementById('liveTitle').textContent=title;document.getElementById('liveMessage').textContent=message;}

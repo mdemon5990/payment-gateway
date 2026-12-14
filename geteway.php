@@ -103,6 +103,7 @@ function geteway_status_api_response(array $session): array {
         'message'=>'Transaction found.',
         'data'=>[
             'invoice_number'=>(string)$result['order_id'],
+            'invoice_id'=>(string)$result['order_id'],
             'trx_status'=>$trxStatus,
             'trx_id'=>(string)$result['txn_id'],
             'trx_amount'=>(float)$result['amount'],
@@ -115,6 +116,7 @@ function geteway_status_api_response(array $session): array {
             'reference'=>(string)($session['record']['metadata']['reference'] ?? ''),
             'checkout_items'=>(string)($session['record']['description'] ?? ''),
             'pp_id'=>(string)$result['pp_id'],
+            'trackingNumber'=>(string)$result['pp_id'],
             'amount'=>(float)$result['amount'],
             'currency'=>(string)$result['currency'],
             'user_id'=>(string)$result['user_id']
@@ -195,6 +197,7 @@ function geteway_write_merchant_history(array $record, string $ppId): void {
         'checkout_profile_id' => $profileId,
         'checkout_page' => (string)($record['checkout_profile_slug'] ?? ''),
         'order_id' => (string)($record['order_id'] ?? $record['invoice_id'] ?? ''),
+        'invoice_id' => (string)($record['invoice_id'] ?? $record['order_id'] ?? ''),
         'user_id' => (string)($record['user_id'] ?? $record['external_user_id'] ?? ''),
         'amount' => (float)($record['amount'] ?? 0),
         'currency' => (string)($record['currency'] ?? 'BDT'),
@@ -457,6 +460,9 @@ function geteway_api_create_payment(): void {
         'payment_amount' => number_format((float)$created['amount'], 2, '.', ''),
         'pp_id' => $ppId,
         'payment_id' => $ppId,
+        'trackingNumber' => $ppId,
+        'tracking_number' => $ppId,
+        'invoice_id' => (string)$created['order_id'],
         'checkout_url' => (string)$created['payment_url'],
         'payment_url' => (string)$created['payment_url'],
         'order_id' => (string)$created['order_id'],
@@ -475,7 +481,9 @@ function geteway_payment_result(array $session): array {
     return [
         'status' => $status,
         'pp_id' => (string)($record['payment_id'] ?? ''),
+        'trackingNumber' => (string)($record['payment_id'] ?? ''),
         'order_id' => (string)($record['order_id'] ?? $record['invoice_id'] ?? ''),
+        'invoice_id' => (string)($record['invoice_id'] ?? $record['order_id'] ?? ''),
         'user_id' => (string)($record['external_user_id'] ?? ''),
         'amount' => (float)($record['amount'] ?? 0),
         'currency' => (string)($record['currency'] ?? 'BDT'),
@@ -555,7 +563,7 @@ function geteway_api_verify_payment(): void {
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') pb_checkout_json(405, ['status' => false, 'message' => 'POST required.']);
     $body = request_json();
     $key = geteway_merchant_key($body, 'verify');
-    $ppId = trim((string)($body['pp_id'] ?? ($body['payment_id'] ?? ($body['session_id'] ?? ''))));
+    $ppId = trim((string)($body['trackingNumber'] ?? ($body['pp_id'] ?? ($body['payment_id'] ?? ($body['session_id'] ?? '')))));
     if (!preg_match('/^[a-f0-9]{64}$/', $ppId)) pb_checkout_json(422, ['status' => false, 'message' => 'A valid pp_id is required.']);
     $session = geteway_session_for_merchant($ppId, $key);
     $session['record']['payment_id'] = $ppId;
@@ -575,7 +583,7 @@ function geteway_api_verify_payment(): void {
 function geteway_api_payment_status(): void {
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') pb_checkout_json(405, ['status' => false, 'message' => 'GET required.']);
     $key = geteway_merchant_key($_GET, 'status');
-    $ppId = trim((string)($_GET['pp_id'] ?? ($_GET['payment_id'] ?? '')));
+    $ppId = trim((string)($_GET['trackingNumber'] ?? ($_GET['pp_id'] ?? ($_GET['payment_id'] ?? ''))));
     if (!preg_match('/^[a-f0-9]{64}$/', $ppId)) pb_checkout_json(422, ['status' => false, 'message' => 'A valid pp_id is required.']);
     $session = geteway_session_for_merchant($ppId, $key);
     $session['record']['payment_id'] = $ppId;
@@ -593,7 +601,7 @@ function geteway_api_cancel_payment(): void {
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') pb_checkout_json(405, ['status'=>false,'message'=>'POST required.']);
     $body = request_json();
     $key = geteway_merchant_key($body, 'cancel');
-    $ppId = trim((string)($body['pp_id'] ?? ($body['payment_id'] ?? '')));
+    $ppId = trim((string)($body['trackingNumber'] ?? ($body['pp_id'] ?? ($body['payment_id'] ?? ''))));
     if (!preg_match('/^[a-f0-9]{64}$/', $ppId)) pb_checkout_json(422, ['status'=>false,'message'=>'A valid pp_id is required.']);
     $session = geteway_session_for_merchant($ppId, $key);
     $result = pb_checkout_cancel_session((string)$session['hash'], false);
@@ -607,7 +615,7 @@ function geteway_api_refund_payment(): void {
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') pb_checkout_json(405, ['status' => false, 'message' => 'POST required.']);
     $body = request_json();
     $key = geteway_merchant_key($body, 'refund');
-    $ppId = trim((string)($body['pp_id'] ?? ($body['payment_id'] ?? '')));
+    $ppId = trim((string)($body['trackingNumber'] ?? ($body['pp_id'] ?? ($body['payment_id'] ?? ''))));
     if (!preg_match('/^[a-f0-9]{64}$/', $ppId)) pb_checkout_json(422, ['status' => false, 'message' => 'A valid pp_id is required.']);
     $session = geteway_session_for_merchant($ppId, $key);
     $session = pb_checkout_reconcile_session($session);
@@ -651,7 +659,7 @@ function geteway_api_checkout_redirect(): void {
     $body = [];
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) === 'GET') $body = $_GET;
     else $body = array_merge($_GET, $_POST, request_json());
-    $ppId = trim((string)($body['pp_id'] ?? ($body['payment_id'] ?? ($body['session_id'] ?? ''))));
+    $ppId = trim((string)($body['trackingNumber'] ?? ($body['pp_id'] ?? ($body['payment_id'] ?? ($body['session_id'] ?? '')))));
     if (!preg_match('/^[a-f0-9]{64}$/', $ppId)) pb_checkout_json(422, ['status' => false, 'message' => 'A valid pp_id is required.']);
     $session = pb_checkout_get_session($ppId);
     if (!$session) pb_checkout_json(404, ['status' => false, 'message' => 'Payment link was not found.']);

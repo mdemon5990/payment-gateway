@@ -1,2 +1,2 @@
-Payment Gateway Backend 4.8.9
-One unique GET payment_url is used for checkout display, live status and TxnID verification.
+Payment Gateway Backend 4.9.0
+Each payment returns a unique GET /pay?trackingNumber=... URL; the same URL is used for checkout display, live status and TxnID verification.

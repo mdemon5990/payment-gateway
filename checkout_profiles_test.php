@@ -47,8 +47,8 @@ $assert(in_array('www.shop.example.com', $bundle['allowed_domains'], true), 'dom
 $assert(count(pb_checkout_clean_options($bundle['settings'])) === 1, 'page exposes only its enabled bKash account');
 $assert(pb_checkout_clean_options($bundle['settings'])[0]['number'] === '01712345678', 'page-specific receiving number loaded');
 $token = str_repeat('a', 64);
-$assert(pb_checkout_payment_url('https://gateway.example', ['checkout_profile_slug' => 'shop-one'], $token) === 'https://gateway.example/pay/' . $token, 'all new page profiles return the same universal GET payment URL');
-$assert(pb_checkout_payment_url('https://gateway.example', [], $token) === 'https://gateway.example/pay/' . $token, 'legacy checkout URL remains compatible');
+$assert(pb_checkout_payment_url('https://gateway.example', ['checkout_profile_slug' => 'shop-one'], $token) === 'https://gateway.example/pay?trackingNumber=' . $token, 'all new page profiles return the trackingNumber GET payment URL');
+$assert(pb_checkout_payment_url('https://gateway.example', [], $token) === 'https://gateway.example/pay?trackingNumber=' . $token, 'legacy profile checkout also returns the universal trackingNumber URL');
 
 $disabledRejected = false;
 try { geteway_profile_for_key(['hash' => str_repeat('b', 64), 'record' => ['checkout_profile_id' => 'shop-two-02']]); }

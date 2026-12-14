@@ -39,7 +39,7 @@ Create a unique add-funds invoice for each funding attempt. Validate the user-en
 $response = Http::withHeaders([
     'X-API-Key' => config('services.payment_gateway.key'),
     'Accept' => 'application/json'
-])->post('https://sg-sgp04.altare.global:25168/api/geteway/create-payment', $payload);
+])->post('https://payment-gateway.go.altare.global/api/geteway/create-payment', $payload);
 
 if (!$response->successful() || !$response->json('payment_url')) {
     throw new RuntimeException($response->json('message', 'Checkout could not be created.'));
@@ -62,6 +62,59 @@ The API is HTTPS + JSON and can be used from Node.js, Python, Java, .NET, WHMCS,
 
 ## One Payment URL for Telegram / Website / App
 
-`POST /api/geteway/create-payment` returns one complete unique `payment_url`, such as `https://sg-sgp04.altare.global:25168/pay/{pp_id}`. That exact URL is the only customer link to share. Normal GET opens the checkout page; the checkout page uses the same URL path with `X-PB-Checkout-Action: status` (GET), `verify` (POST) and `cancel` (POST). Put the returned URL into an HTML `<a href>` or Telegram inline keyboard button. The Gateway does not require a separate customer verify URL. `checkout_url` is a same-value legacy response alias only.
+`POST /api/geteway/create-payment` returns one complete unique `payment_url`, such as `https://payment-gateway.go.altare.global/pay?trackingNumber={trackingNumber}`. The `trackingNumber` is a 256-bit random token bound server-side to the PBM merchant key, checkout page, user ID, invoice/order ID, amount and customer metadata. That exact URL is the only customer link to share. Normal GET opens the checkout page; the checkout page uses the same URL path with `X-PB-Checkout-Action: status` (GET), `verify` (POST) and `cancel` (POST). Put the returned URL into an HTML `<a href>` or Telegram inline keyboard button. The Gateway does not require a separate customer verify URL. `checkout_url` is a same-value legacy response alias only.
 
 A fixed URL without a `pp_id` cannot identify a particular customer, order or amount. The merchant's server must create the order-bound payment session first and then share the returned `payment_url`. The PBM secret never goes in the customer link.
+
+
+## Telegram Bot (Python)
+
+Telegram update-এর authenticated `from.id` থেকে user ID নিন। Bot backend-এ invoice তৈরি করে Gateway-তে server-to-server Create Payment কল করবে; API key bot message বা Inline Keyboard-এ যাবে না।
+
+```python
+import requests
+from telegram import InlineKeyboardButton, InlineKeyboardMarkup
+
+GATEWAY_BASE = "https://payment-gateway.go.altare.global"
+PBM_KEY = "READ_FROM_SERVER_ENV"
+
+def create_user_payment(update, context, invoice_id, amount):
+    telegram_user_id = str(update.effective_user.id)
+    payload = {
+        "checkout_page": "main-store",
+        "invoice_id": invoice_id,
+        "user_id": telegram_user_id,
+        "amount": amount,
+        "currency": "BDT",
+        "customer_name": update.effective_user.full_name or "Telegram Customer",
+        "description": "Telegram wallet deposit",
+        "metadata": {"source": "telegram", "telegram_user_id": telegram_user_id}
+    }
+    response = requests.post(
+        GATEWAY_BASE + "/api/geteway/create-payment",
+        headers={"X-API-Key": PBM_KEY, "Content-Type": "application/json"},
+        json=payload,
+        timeout=20
+    )
+    response.raise_for_status()
+    payment = response.json()
+    if not payment.get("status") or not payment.get("payment_url"):
+        raise RuntimeError(payment.get("message", "Payment session creation failed"))
+    keyboard = InlineKeyboardMarkup([[InlineKeyboardButton("Pay Now", url=payment["payment_url"])]] )
+    update.effective_message.reply_text("Your payment page is ready.", reply_markup=keyboard)
+    return payment
+```
+
+`invoice_id` প্রতিটি deposit-এর জন্য merchant database-এ unique হতে হবে। একই invoice এবং একই payload retry করলে API আগের session ফেরাতে পারে; অন্য user/amount দিয়ে একই invoice reuse করলে conflict দেবে.
+
+## Website
+
+Website backend login session/database থেকে `user_id`, invoice ID ও verified amount নেবে, Gateway Create Payment API call করবে এবং response-এর `payment_url`-এ `303` redirect করবে। Browser JavaScript-এ PBM key রাখা যাবে না.
+
+## Android App
+
+Android app নিজের authenticated merchant backend-কে invoice/amount পাঠাবে। Merchant backend user ID নিজের session থেকে নির্ধারণ করে Gateway-তে Create Payment করবে। App শুধু response-এর `payment_url` খুলবে; APK-তে PBM secret রাখা যাবে না.
+
+## Payment lookup in Admin
+
+Admin → Payment Links-এ সাম্প্রতিক 100টি checkout session দেখা যাবে। Invoice/Order ID, User ID, Customer, Merchant Reference, TxnID, Method, Status বা tracking token দিয়ে search করুন। `Check / Open` নির্দিষ্ট payment page খুলবে; `Copy URL` একই exact customer URL copy করবে।

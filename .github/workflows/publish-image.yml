@@ -35,7 +35,7 @@ jobs:
           elif [[ -f "Backend/index.php" && -f "Backend/Dockerfile" ]]; then
             BACKEND_DIR="Backend"
           else
-            echo "::error::Backend files not found. Expected index.php + Dockerfile in the repository root or Backend/."
+            echo "::error::Backend files not found. Expected index.php + Dockerfile in repository root or Backend/."
             exit 1
           fi
           echo "backend_dir=$BACKEND_DIR" >> "$GITHUB_OUTPUT"
@@ -68,7 +68,7 @@ jobs:
           if [[ "$missing" -ne 0 ]]; then
             exit 1
           fi
-          echo "All Docker production files are present. Optional documentation and test files are not required for image publishing."
+          echo "All required production files are present."
 
       - name: Read and cross-check release version
         id: release
@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           VERSION="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "$BACKEND_DIR/VERSION.txt" | head -n 1 || true)"
           if [[ -z "$VERSION" ]]; then
-            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version (for example 4.8.9) was found."
+            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version was found."
             exit 1
           fi
           if ! grep -Fq "APP_BACKEND_VERSION = '$VERSION'" "$BACKEND_DIR/index.php"; then
@@ -87,11 +87,25 @@ jobs:
             exit 1
           fi
           if ! grep -Fq "org.opencontainers.image.version=\"$VERSION\"" "$BACKEND_DIR/Dockerfile"; then
-            echo "::error file=$BACKEND_DIR/Dockerfile::Docker image label does not match VERSION.txt ($VERSION)."
+            echo "::error file=$BACKEND_DIR/Dockerfile::Docker image version label does not match VERSION.txt ($VERSION)."
             exit 1
           fi
           echo "version=$VERSION" >> "$GITHUB_OUTPUT"
           echo "Release version verified: $VERSION"
+
+      - name: Set up the supported PHP runtime
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: curl, mbstring, zip
+          coverage: none
+
+      - name: Report PHP runtime and extensions
+        shell: bash
+        run: |
+          set -euo pipefail
+          php --version
+          php -m
 
       - name: PHP syntax check
         shell: bash
@@ -108,12 +122,12 @@ jobs:
             php -l "$file"
           done
 
-      - name: Run available PHP regression tests
+      - name: Run PHP regression tests with per-test diagnostics
         shell: bash
         env:
           BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
         run: |
-          set -euo pipefail
+          set -uo pipefail
           tests=(
             payment_sms_parser_test.php
             rate_limit_test.php
@@ -132,20 +146,61 @@ jobs:
             public_payment_url_test.php
           )
           ran=0
+          failed=0
+          summary_file="$GITHUB_STEP_SUMMARY"
+          {
+            echo "## PHP regression test results"
+            echo
+            echo "| Test | Result | Exit code |"
+            echo "|---|---:|---:|"
+          } >> "$summary_file"
+
           for test in "${tests[@]}"; do
-            if [[ -f "$BACKEND_DIR/$test" ]]; then
-              echo "Running $test"
-              php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/$test"
-              ran=$((ran + 1))
-            else
+            test_path="$BACKEND_DIR/$test"
+            if [[ ! -f "$test_path" ]]; then
               echo "Optional test not present; skipped: $test"
+              echo "| $test | SKIPPED (not present) | - |" >> "$summary_file"
+              continue
             fi
+
+            ran=$((ran + 1))
+            log_file="$(mktemp)"
+            echo "Running $test"
+            if php -d display_errors=1 -d error_reporting=-1 "$test_path" >"$log_file" 2>&1; then
+              status=0
+            else
+              status=$?
+            fi
+            cat "$log_file"
+
+            if [[ "$status" -eq 0 ]]; then
+              echo "PASS: $test"
+              echo "| $test | PASS | 0 |" >> "$summary_file"
+            else
+              failed=$((failed + 1))
+              echo "::group::Failure details: $test (exit $status)"
+              cat "$log_file"
+              echo "::endgroup::"
+              echo "::error file=$test_path::Regression test failed with exit code $status. See the failure details above."
+              echo "FAIL: $test (exit $status)"
+              echo "| $test | FAIL | $status |" >> "$summary_file"
+            fi
+            rm -f "$log_file"
           done
+
+          echo >> "$summary_file"
+          echo "- Tests run: $ran" >> "$summary_file"
+          echo "- Tests failed: $failed" >> "$summary_file"
+
           if [[ "$ran" -eq 0 ]]; then
             echo "::error::No PHP regression tests were found."
             exit 1
           fi
-          echo "Completed $ran available PHP regression test(s)."
+          if [[ "$failed" -ne 0 ]]; then
+            echo "::error::$failed PHP regression test(s) failed. Docker publishing has been blocked."
+            exit 1
+          fi
+          echo "All $ran available PHP regression test(s) passed."
 
       - name: Validate JSON files when present
         shell: bash
@@ -215,8 +270,8 @@ jobs:
           {
             echo "## Payment Gateway image published"
             echo
-            echo "- Version tag: \`$IMAGE:v$VERSION\`"
-            echo "- Latest tag: \`$IMAGE:latest\`"
-            echo "- Immutable commit tag: \`$IMAGE:$SHA\`"
-            echo "- Digest: \`$DIGEST\`"
+            echo "- Version tag: $IMAGE:v$VERSION"
+            echo "- Latest tag: $IMAGE:latest"
+            echo "- Immutable commit tag: $IMAGE:$SHA"
+            echo "- Digest: $DIGEST"
           } >> "$GITHUB_STEP_SUMMARY"

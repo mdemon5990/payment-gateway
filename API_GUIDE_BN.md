@@ -1,4 +1,4 @@
-# Payment Gateway API Guide 4.8.6
+# Payment Gateway API Guide 4.8.7
 
 Base URL: `https://payment-gateway.go.altare.global`
 
@@ -25,7 +25,7 @@ Admin → Checkout Pages → Create a checkout page থেকে প্রতি
 Page-এর customer URL format:
 
 ```text
-https://payment-gateway.go.altare.global/checkout/{slug}/{pp_id}
+https://payment-gateway.go.altare.global/pay/{pp_id}
 ```
 
 পুরোনো/global checkout-এর জন্য `/pay/{pp_id}` compatibility route রাখা হয়েছে। `pp_id` 256-bit random secret token; এটিকে public log বা support ticket-এ সম্পূর্ণ প্রকাশ করবেন না।
@@ -104,8 +104,8 @@ Successful response (`201`, or `200` when the same existing order is safely reus
   "payment_amount": "450.00",
   "pp_id": "64-character-random-payment-token",
   "payment_id": "64-character-random-payment-token",
-  "checkout_url": "https://payment-gateway.go.altare.global/checkout/main-store/64-character-random-payment-token",
-  "payment_url": "https://payment-gateway.go.altare.global/checkout/main-store/64-character-random-payment-token",
+  "checkout_url": "https://payment-gateway.go.altare.global/pay/64-character-random-payment-token",
+  "payment_url": "https://payment-gateway.go.altare.global/pay/64-character-random-payment-token",
   "order_id": "ORDER-1001",
   "user_id": "USER-1001",
   "amount": 450.0,
@@ -116,7 +116,7 @@ Successful response (`201`, or `200` when the same existing order is safely reus
 }
 ```
 
-Redirect the customer to `checkout_url`. The customer sees only the enabled methods/accounts belonging to the `checkout_page` selected from the pages assigned to that PBM key. They submit the payment TxnID; the existing Android SMS collector and Firebase transaction matcher confirm the amount, method and TxnID before the session becomes paid.
+Use the returned `payment_url` as the one customer-facing GET link. `checkout_url` is returned with the exact same value only for backward compatibility; all new integrations should read `payment_url`. It opens the checkout page and carries the session token used by that page for status and TxnID verification. The customer sees only the enabled methods/accounts belonging to the `checkout_page` selected from the pages assigned to that PBM key. They submit the payment TxnID; the existing Android SMS collector and Firebase transaction matcher confirm the amount, method and TxnID before the session becomes paid.
 
 Create errors: `401/403` invalid or non-Merchant key; `409` disabled page or conflicting reuse of `order_id`; `422` invalid fields; `429` API key rate limit; `503` backend/Firebase/payment setup failure.
 
@@ -124,7 +124,7 @@ Create errors: `401/403` invalid or non-Merchant key; `409` disabled page or con
 
 তোমার PHP/HTML site-এ user login করে Add Money page খুলবে। HTML form শুধু amount পাঠাবে; PBM key কখনো HTML/JavaScript-এ যাবে না। Merchant PHP backend session থেকে authenticated user ID/name নেবে, amount-এর min/max/decimal/business rules validate করবে, নিজের database-এ unique pending order তৈরি করবে এবং তারপর Gateway-তে request পাঠাবে। `amount` user লিখেছে বলে সেটি নিজে trusted নয়—merchant backend-এ যাচাই ও persist করার পরই request payload-এ যাবে।
 
-Request body-তে অবশ্যই merchant-specific `checkout_page` slug, unique `order_id`, authenticated `user_id`, server-validated `amount`, `currency=BDT`, `full_name`, `return_url` ও `webhook_url` দিন। Gateway `checkout_url` ফেরত দিলে browser-কে সেখানে redirect করুন। User সেখানে bKash/Nagad/Rocket ও Personal/Agent বেছে payment করবে।
+Request body-তে অবশ্যই merchant-specific `checkout_page` slug, unique `order_id`, authenticated `user_id`, server-validated `amount`, `currency=BDT`, `full_name`, `return_url` ও `webhook_url` দিন। Gateway-এর returned `payment_url`-ই Telegram inline button, website anchor বা app-এর browser link-এ ব্যবহার করুন। User সেই URL খুললে bKash/Nagad/Rocket ও Personal/Agent বেছে payment করবে।
 
 Gateway থেকে HMAC-valid `payment.paid` webhook পেলে merchant server raw body signature verify করবে, PBM status endpoint দিয়ে order/amount/user/status re-check করবে, webhook delivery ID এবং local order ID unique constraint ব্যবহার করে wallet amount একবারই credit করবে। Return URL-এ browser ফিরে আসা payment proof নয়। Webhook miss হলে merchant server `GET /api/geteway/status?pp_id=...` দিয়ে reconcile করবে। `pending/open/verifying` অবস্থায় wallet credit নয়।
 
@@ -200,19 +200,37 @@ Send `X-API-Key`. The PBM key can read only sessions created with that same key.
 
 Only an open session belonging to the authenticated PBM key can be cancelled. A paid, expired or already-cancelled session cannot be cancelled again.
 
-## 9. Checkout Redirect
+## 9. One Payment URL for Page, Status and Verification
 
-`GET /api/geteway/checkout/redirect?pp_id=64-character-random-payment-token`
+Create Payment API response-এর `payment_url` হলো customer-এর জন্য একটিমাত্র reusable GET link:
 
-এটাই browser-facing GET redirect link। এটি HTTP 302 দিয়ে সঠিক page-specific `/checkout/{slug}/{pp_id}` Hosted Checkout Page খুলে দেয়। যেকোনো PHP, HTML, WordPress বা অন্য website-এর Pay button-এ এটি ব্যবহার করা যাবে।
-
-**সঠিক flow:** Merchant server প্রথমে `POST /api/geteway/create-payment` দিয়ে trusted `amount`, `order_id`, authenticated `user_id` ও `checkout_page` পাঠাবে। Response-এ `pp_id` এবং `payment_url` আসবে। এরপর customer browser-কে `payment_url`-এ redirect করবে, অথবা GET redirect pattern ব্যবহার করবে:
-
-```html
-<a href="https://payment-gateway.go.altare.global/api/geteway/checkout/redirect?pp_id=YOUR_PAYMENT_ID">Pay Now</a>
+```text
+GET https://payment-gateway.go.altare.global/pay/{pp_id}
 ```
 
-এখানে `YOUR_PAYMENT_ID` হলো ওই order-এর create-payment response-এর `pp_id`। একটি স্থায়ী page slug একা কোনো নির্দিষ্ট order, amount বা user চিহ্নিত করতে পারে না; প্রতিটি transaction-এর জন্য আলাদা `pp_id` প্রয়োজন। PBM secret কখনো HTML/JavaScript বা public link-এ রাখবেন না। Prefer the `payment_url` returned by Create Payment.
+এই URL Telegram Inline Keyboard, HTML/PHP website বা mobile app-এর URL button-এ সরাসরি বসান। সাধারণ browser GET করলে branded checkout page খুলবে। Checkout page নিজেই একই URL ব্যবহার করে:
+
+- `GET /pay/{pp_id}` with header `X-PB-Checkout-Action: status` — customer-safe live status poll.
+- `POST /pay/{pp_id}` with header `X-PB-Checkout-Action: verify` and JSON `{ "account_id": "...", "txn_id": "..." }` — TxnID verification.
+- `POST /pay/{pp_id}` with header `X-PB-Checkout-Action: cancel` — cancel an open session.
+
+অর্থাৎ customer-এর জন্য আলাদা page URL, status URL বা verification URL Telegram/website-এ বসাতে হবে না। একই unique `payment_url` সব কাজের পরিচয় বহন করে। Verification ও cancel-এর জন্য POST method ব্যবহার হয়; GET request দিয়ে payment state পরিবর্তন করা হয় না।
+
+```html
+<a href="https://payment-gateway.go.altare.global/pay/PP_ID_FROM_CREATE_RESPONSE">Pay Now</a>
+```
+
+Telegram inline button (bot backend-এ):
+
+```php
+$keyboard = [
+  'inline_keyboard' => [[
+    ['text' => 'Pay Now', 'url' => $payment['payment_url']]
+  ]]
+];
+```
+
+`pp_id` ছাড়া স্থায়ী page slug কোনো নির্দিষ্ট order, amount বা user চিহ্নিত করতে পারে না। প্রতিটি payment create response-এ আলাদা high-entropy `payment_url` আসে। PBM secret কখনো Telegram button, HTML, JavaScript বা mobile app-এ রাখবেন না। পুরোনো `/api/geteway/checkout/redirect?pp_id=...` এবং `/checkout/{slug}/{pp_id}` URL backward compatibility-এর জন্য চালু আছে; নতুন integration-এ returned `/pay/{pp_id}` URL ব্যবহার করুন।
 
 ## 10. Refund Request
 
@@ -287,14 +305,14 @@ $http = (int)curl_getinfo($ch, CURLINFO_HTTP_CODE);
 if ($raw === false) throw new RuntimeException('Gateway connection failed: ' . curl_error($ch));
 curl_close($ch);
 $result = json_decode($raw, true);
-if ($http < 200 || $http >= 300 || empty($result['checkout_url'])) throw new RuntimeException($result['message'] ?? 'Checkout creation failed.');
-header('Location: ' . $result['checkout_url'], true, 303);
+if ($http < 200 || $http >= 300 || empty($result['payment_url'])) throw new RuntimeException($result['message'] ?? 'Checkout creation failed.');
+header('Location: ' . $result['payment_url'], true, 303);
 exit;
 ```
 
 ## 13. Platform Integration Guide
 
-- **Custom PHP / CodeIgniter:** call Create Payment from the merchant server, store `pp_id`, redirect to `checkout_url`, verify the signed webhook, then confirm with v1 Status before fulfilling.
+- **Custom PHP / CodeIgniter:** call Create Payment from the merchant server, store `pp_id`, redirect to `payment_url`, verify the signed webhook, then confirm with v1 Status before fulfilling.
 - **WordPress / WooCommerce:** add a server-side WooCommerce payment gateway method. Use the WooCommerce order ID and total from the server-side order object; store `pp_id` in order meta; mark paid only after verified webhook/status. This release provides the API and implementation guide, not an official installable plugin package.
 - **WHMCS:** create a gateway module using the invoice ID as `order_id`; implement the callback endpoint and deduplicate by delivery ID/TxnID.
 - **SMM Panel:** generate a unique add-funds invoice; pass panel user ID as `user_id`; credit wallet once, only after `completed` plus signature/status verification.
@@ -306,7 +324,7 @@ exit;
 | HTTP / Gateway code | অর্থ | Merchant-এর করণীয় |
 |---|---|---|
 | `200` | Status/verify successful response | `payment_status` বা `data.trx_status` পড়ুন; শুধু `completed` / `Success` হলে fulfil করুন। |
-| `201` | নতুন checkout session তৈরি | `checkout_url`-এ customer-কে redirect করুন। |
+| `201` | নতুন checkout session তৈরি | `payment_url`-এ customer-কে redirect করুন। |
 | `202` | Refund request গ্রহণ করা হয়েছে | এটি টাকা ফেরত হয়েছে বোঝায় না; Admin-এর refund processing শেষ হওয়া পর্যন্ত অপেক্ষা করুন। |
 | `400` | Request body বা input malformed | JSON ও field type ঠিক করুন। |
 | `401` / `403` | Key অনুপস্থিত, ভুল, inactive বা scope-এর সঙ্গে মিলছে না | Admin থেকে PBM key-এর active status ও page binding পরীক্ষা করুন। |
@@ -364,9 +382,9 @@ Content-Type: application/json
 
 A valid result returns `mode: "dry_run"`, `data.ok: true`, `would_create_payment: false`, and `payment_session_writes: 0`. Use `POST /api/geteway/create-payment` only after the preflight passes.
 
-## Customer-safe checkout status
+## Same-link customer status and verification
 
-`GET /api/checkout/public-status?session_id=64_HEX_TOKEN` returns only a limited session status, amount, currency, expiry and (only after `paid`) verified method/TxnID. It is rate-limited per session and IP. This endpoint is for the checkout UI only. A merchant must use a PBM-authenticated status endpoint or verify the signed `payment.paid` webhook before fulfilling an order.
+The checkout page uses the same `/pay/{pp_id}` URL for its customer-safe status read (`GET` plus `X-PB-Checkout-Action: status`) and TxnID submission (`POST` plus `X-PB-Checkout-Action: verify`). Status polling reveals only limited session details and verified method/TxnID only after `paid`. This customer-safe response is not merchant settlement proof; the merchant must use a PBM-authenticated status endpoint or verify the signed `payment.paid` webhook before fulfilling an order. The previous `/api/checkout/public-status` route remains only for old checkout clients.
 
 ## Read-only API dry run
 

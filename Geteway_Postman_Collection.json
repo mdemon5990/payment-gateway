@@ -1,7 +1,7 @@
 {
   "info": {
-    "name": "Payment Gateway Geteway API v4.8.6",
-    "description": "First-party Firebase-backed hosted checkout with multi-page PBM key selection using checkout_page. Includes a safe PBM-authenticated dry-run request; dry-run does not create a payment session or index (normal rate-limit counters may update). Keep secrets in local/current values only.",
+    "name": "Payment Gateway API v4.8.7 — Single Payment URL",
+    "description": "First-party Firebase-backed hosted checkout with multi-page PBM key selection. Each create response returns one /pay/{pp_id} customer URL; the same URL opens checkout, returns public status with X-PB-Checkout-Action: status and accepts TxnID verification with POST X-PB-Checkout-Action: verify. Includes a safe PBM-authenticated dry-run request; dry-run does not create a payment session or index (normal rate-limit counters may update). Keep secrets in local/current values only.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -248,49 +248,87 @@
       "name": "Hosted checkout and operations",
       "item": [
         {
-          "name": "Customer live checkout status (session token)",
+          "name": "Open hosted checkout (single payment URL)",
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": "{{baseUrl}}/pay/{{ppId}}",
+            "description": "This is the exact payment_url returned by Create Payment. Open it in a browser or use it in Telegram, a website or an app."
+          },
+          "response": []
+        },
+        {
+          "name": "Same payment URL — status",
           "request": {
             "method": "GET",
             "header": [
               {
                 "key": "Accept",
                 "value": "application/json"
+              },
+              {
+                "key": "X-PB-Checkout-Action",
+                "value": "status"
               }
             ],
-            "url": {
-              "raw": "{{baseUrl}}/api/checkout/public-status?session_id={{ppId}}",
-              "host": [
-                "{{baseUrl}}"
-              ],
-              "path": [
-                "api",
-                "checkout",
-                "public-status"
-              ],
-              "query": [
-                {
-                  "key": "session_id",
-                  "value": "{{ppId}}"
-                }
-              ]
-            },
-            "description": "Customer-facing polling only. This token-scoped status endpoint is not merchant settlement proof. Merchant must use PBM-authenticated server status or signed webhook."
+            "url": "{{baseUrl}}/pay/{{ppId}}",
+            "description": "Internal customer-safe status polling through the same exact URL used to open checkout."
           },
           "response": []
         },
         {
-          "name": "Checkout redirect",
+          "name": "Same payment URL — verify TxnID",
           "request": {
-            "method": "GET",
-            "url": "{{baseUrl}}/api/geteway/checkout/redirect?pp_id={{ppId}}"
-          }
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-PB-Checkout-Action",
+                "value": "verify"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"account_id\": \"ACCOUNT_ID_FROM_CHECKOUT\",\n  \"txn_id\": \"{{trxId}}\"\n}"
+            },
+            "url": "{{baseUrl}}/pay/{{ppId}}",
+            "description": "Checkout submits the selected account and customer TxnID to the same payment URL. Paid is only recorded after the incoming SMS/Firebase match."
+          },
+          "response": []
         },
         {
-          "name": "Page-specific checkout URL",
+          "name": "Same payment URL — cancel",
           "request": {
-            "method": "GET",
-            "url": "{{baseUrl}}/checkout/{{checkoutSlug}}/{{ppId}}"
-          }
+            "method": "POST",
+            "header": [
+              {
+                "key": "Accept",
+                "value": "application/json"
+              },
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              },
+              {
+                "key": "X-PB-Checkout-Action",
+                "value": "cancel"
+              }
+            ],
+            "body": {
+              "mode": "raw",
+              "raw": "{}"
+            },
+            "url": "{{baseUrl}}/pay/{{ppId}}",
+            "description": "Cancel an open session through the same payment URL."
+          },
+          "response": []
         },
         {
           "name": "Retry pending merchant webhooks",

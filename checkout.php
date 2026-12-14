@@ -601,9 +601,7 @@ function pb_checkout_cancel_session(string $sessionHash, bool $admin = false): a
 
 
 function pb_checkout_payment_url(string $baseUrl, array $session, string $token): string {
-    $slug = strtolower(trim((string)($session['checkout_profile_slug'] ?? ($session['page_snapshot']['profile_slug'] ?? ''))));
-    if ($slug !== '' && preg_match('/^[a-z0-9][a-z0-9-]{1,47}$/', $slug)) return $baseUrl . '/checkout/' . rawurlencode($slug) . '/' . $token;
-    return $baseUrl . '/pay/' . $token;
+    return rtrim($baseUrl, '/') . '/pay/' . $token;
 }
 
 function pb_checkout_merchant_order_index_path(string $keyHash, string $orderId, string $profileId = '', bool $pageScoped = false): string {
@@ -880,7 +878,8 @@ function pb_api_checkout_status(): void {
 function pb_api_checkout_cancel(): void {
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') pb_checkout_json(405, ['ok' => false, 'message' => 'POST required.']);
     $body = request_json();
-    $session = pb_checkout_get_session(trim((string)($body['session_id'] ?? '')));
+    $sessionToken = trim((string)($body['session_id'] ?? ($GLOBALS['PB_CHECKOUT_ROUTE_TOKEN'] ?? '')));
+    $session = pb_checkout_get_session($sessionToken);
     if (!$session) pb_checkout_json(404, ['ok' => false, 'message' => 'Checkout session not found.']);
     $result = pb_checkout_cancel_session((string)$session['hash']);
     pb_checkout_json((int)$result['http_code'], ['ok'=>$result['ok'], 'status'=>$result['status'], 'message'=>$result['message']]);
@@ -890,7 +889,7 @@ function pb_api_checkout_public_status(): void {
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'GET') {
         pb_checkout_json(405, ['ok'=>false, 'message'=>'GET required.']);
     }
-    $token = trim((string)($_GET['session_id'] ?? ($_GET['pp_id'] ?? '')));
+    $token = trim((string)($_GET['session_id'] ?? ($_GET['pp_id'] ?? ($GLOBALS['PB_CHECKOUT_ROUTE_TOKEN'] ?? ''))));
     if (!preg_match('/^[a-f0-9]{64}$/', $token)) {
         pb_checkout_json(422, ['ok'=>false, 'message'=>'A valid checkout session token is required.']);
     }
@@ -1033,7 +1032,7 @@ function pb_checkout_finish_context(bool $success, string $result, ?array $recor
 function pb_api_checkout_verify(): void {
     if (strtoupper((string)($_SERVER['REQUEST_METHOD'] ?? 'GET')) !== 'POST') pb_checkout_json(405, ['ok' => false, 'message' => 'POST required.']);
     $body = request_json();
-    $token = trim((string)($body['session_id'] ?? ''));
+    $token = trim((string)($body['session_id'] ?? ($GLOBALS['PB_CHECKOUT_ROUTE_TOKEN'] ?? '')));
     $session = pb_checkout_get_session($token);
     if (!$session) pb_checkout_json(404, ['status' => false, 'result' => 'not_found', 'message' => 'Checkout session not found.']);
     $session = pb_checkout_reconcile_session($session);
@@ -1271,7 +1270,8 @@ var accountButtons=[].slice.call(document.querySelectorAll('.account-choice'));
 var verifyButton=document.getElementById('verifyPayment'),notice=document.getElementById('pageNotice');
 var selectedMethod='',selected=null,pollTimer=null,pollCount=0,polling=false,statusOnlyRetry=false,paidShown=false,expiresAt=Number((document.getElementById('expiryText')||{}).dataset&&document.getElementById('expiryText').dataset.expires||0);
 var optionMap={};options.forEach(function(o){optionMap[o.id]=o;});
-var statusUrl='/api/checkout/public-status?session_id='+encodeURIComponent(sessionId);
+var paymentResourceUrl=window.location.pathname;
+var checkoutActionHeader='X-PB-Checkout-Action';
 function showNotice(message,kind){notice.hidden=false;notice.className='notice'+(kind?' '+kind:'');notice.textContent=message;}
 function setLive(title,message,kind){var el=document.getElementById('liveStatus');el.className='live-status'+(kind?' '+kind:'');document.getElementById('liveTitle').textContent=title;document.getElementById('liveMessage').textContent=message;}
 function setSummaryStatus(value){var el=document.getElementById('summaryStatus');if(el){el.textContent=String(value||'UNKNOWN').toUpperCase();el.className='summary-status'+(value==='paid'?' paid':'');}var detail=document.getElementById('detailStatus');if(detail)detail.textContent=String(value||'UNKNOWN').toUpperCase();}
@@ -1291,7 +1291,7 @@ function selectAccount(accountId,button){selected=optionMap[accountId]||null;if(
 if(methodGrid){methodGrid.addEventListener('click',function(event){var button=event.target.closest('[data-method]');if(button)selectMethod(button.getAttribute('data-method'));});}
 accountButtons.forEach(function(button){button.addEventListener('click',function(){selectAccount(button.getAttribute('data-account-id'),button);});});
 var copyButton=document.getElementById('copyNumber');if(copyButton)copyButton.addEventListener('click',function(){if(selected&&!selected.qr_image_url)copyValue(String(selected.number||''),copyButton);});
-function statusRequest(){return fetch(statusUrl,{method:'GET',cache:'no-store',headers:{'Accept':'application/json'}}).then(function(response){return response.json().then(function(data){return {http:response.status,data:data||{}};});});}
+function statusRequest(){var headers={'Accept':'application/json'};headers[checkoutActionHeader]='status';return fetch(paymentResourceUrl,{method:'GET',cache:'no-store',headers:headers}).then(function(response){return response.json().then(function(data){return {http:response.status,data:data||{}};});});}
 function stopPolling(){polling=false;if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}}
 function pauseStatusPolling(){stopPolling();if(paidShown)return;statusOnlyRetry=true;verifyButton.disabled=false;verifyButton.textContent='Check Status Again';setLive('Still waiting for payment confirmation','The gateway has not returned a final status yet. Tap Check Status Again to safely check the server again.','checking');}
 function confirmPaidAndReturn(){if(!returnLinkUrl)return;statusRequest().then(function(result){if(result.http===200&&result.data.status==='paid'){window.location.assign(returnLinkUrl);}else{setLive('Payment confirmed','Merchant return is paused until the server status is confirmed as PAID.','paid');}}).catch(function(){setLive('Payment confirmed','Could not re-check server status yet. Use Continue to merchant to retry; the page will not redirect until PAID is confirmed.','paid');});}
@@ -1304,10 +1304,10 @@ function openQr(){if(!qrImage.src)return;document.getElementById('qrZoomImage').
 document.getElementById('zoomQr').addEventListener('click',openQr);qrImage.addEventListener('click',openQr);document.getElementById('closeQr').addEventListener('click',function(){qrModal.classList.remove('show');});
 document.getElementById('saveQr').addEventListener('click',function(){saveQr(qrImage.dataset.qrUrl||qrImage.src);});document.getElementById('saveQrLarge').addEventListener('click',function(){saveQr(qrImage.dataset.qrUrl||qrImage.src);});
 document.getElementById('openCancel').addEventListener('click',function(){document.getElementById('cancelModal').classList.add('show');});document.getElementById('keepPayment').addEventListener('click',function(){document.getElementById('cancelModal').classList.remove('show');});
-document.getElementById('confirmCancel').addEventListener('click',function(){var b=this;b.disabled=true;fetch('/api/checkout/cancel',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify({session_id:sessionId})}).then(function(r){return r.json().then(function(d){return {http:r.status,data:d||{}};});}).then(function(r){document.getElementById('cancelModal').classList.remove('show');if(r.data.ok){setSummaryStatus('cancelled');verifyButton.disabled=true;showNotice('This payment session has been cancelled.','error');setLive('Payment cancelled','The gateway marked this session as cancelled.','error');if(cancelLink)window.location.assign(cancelLink);}else{showNotice(r.data.message||'Could not cancel this payment.','error');} }).catch(function(){showNotice('Network error while cancelling this payment.','error');}).finally(function(){b.disabled=false;});});
-verifyButton.addEventListener('click',function(){if(paidShown)return;if(statusOnlyRetry){statusOnlyRetry=false;verifyButton.disabled=true;verifyButton.textContent='Checking Status…';setLive('Checking payment status','Rechecking the saved server-side session. No second payment request will be created.','checking');startPolling(90);return;}if(!selected){showNotice('Select a payment account first.','error');return;}var txn=(document.getElementById('txnId').value||'').trim().toUpperCase();if(!/^[A-Z0-9_-]{4,100}$/.test(txn)){showNotice('Enter a valid transaction ID from your payment receipt.','error');return;}var payload={session_id:sessionId,account_id:selected.id,txn_id:txn};if(selected.method==='bangla_qr'){var provider=document.getElementById('qrProvider').value;if(!provider){showNotice('Choose the app used to pay this QR.','error');return;}payload.qr_provider=provider;}
+document.getElementById('confirmCancel').addEventListener('click',function(){var b=this;b.disabled=true;fetch(paymentResourceUrl,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-PB-Checkout-Action':'cancel'},body:JSON.stringify({})}).then(function(r){return r.json().then(function(d){return {http:r.status,data:d||{}};});}).then(function(r){document.getElementById('cancelModal').classList.remove('show');if(r.data.ok){setSummaryStatus('cancelled');verifyButton.disabled=true;showNotice('This payment session has been cancelled.','error');setLive('Payment cancelled','The gateway marked this session as cancelled.','error');if(cancelLink)window.location.assign(cancelLink);}else{showNotice(r.data.message||'Could not cancel this payment.','error');} }).catch(function(){showNotice('Network error while cancelling this payment.','error');}).finally(function(){b.disabled=false;});});
+verifyButton.addEventListener('click',function(){if(paidShown)return;if(statusOnlyRetry){statusOnlyRetry=false;verifyButton.disabled=true;verifyButton.textContent='Checking Status…';setLive('Checking payment status','Rechecking the saved server-side session. No second payment request will be created.','checking');startPolling(90);return;}if(!selected){showNotice('Select a payment account first.','error');return;}var txn=(document.getElementById('txnId').value||'').trim().toUpperCase();if(!/^[A-Z0-9_-]{4,100}$/.test(txn)){showNotice('Enter a valid transaction ID from your payment receipt.','error');return;}var payload={account_id:selected.id,txn_id:txn};if(selected.method==='bangla_qr'){var provider=document.getElementById('qrProvider').value;if(!provider){showNotice('Choose the app used to pay this QR.','error');return;}payload.qr_provider=provider;}
  verifyButton.disabled=true;setLive('Checking your transaction','Sending a secure verification request to the gateway.','checking');startPolling(55);
- fetch('/api/checkout/verify',{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json'},body:JSON.stringify(payload)}).then(function(response){return response.json().then(function(data){return {http:response.status,data:data||{}};});}).then(function(result){var data=result.data;if(data.status===true&&data.result==='success'){statusRequest().then(function(r){if(r.http===200&&r.data.status==='paid')showPaid(r.data);else{setLive('Verifying final status','Transaction matched. Waiting for the session record to confirm PAID.','checking');startPolling(35);}}).catch(function(){setLive('Verifying final status','Transaction matched. Waiting for the server to confirm PAID before returning.','checking');startPolling(35);});return;}
+ fetch(paymentResourceUrl,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-PB-Checkout-Action':'verify'},body:JSON.stringify(payload)}).then(function(response){return response.json().then(function(data){return {http:response.status,data:data||{}};});}).then(function(result){var data=result.data;if(data.status===true&&data.result==='success'){statusRequest().then(function(r){if(r.http===200&&r.data.status==='paid')showPaid(r.data);else{setLive('Verifying final status','Transaction matched. Waiting for the session record to confirm PAID.','checking');startPolling(35);}}).catch(function(){setLive('Verifying final status','Transaction matched. Waiting for the server to confirm PAID before returning.','checking');startPolling(35);});return;}
  if(['paid','expired','cancelled','processing','verifying'].indexOf(String(data.result||''))>=0){setLive(data.result==='paid'?'Payment successful':'Verification in progress',data.message||'Checking the latest payment status.','checking');startPolling(55);return;}
  var msg=data.message||'The gateway could not verify this transaction yet.';if(data.result==='not_found')msg='Transaction not found yet. Check the TxnID and wait until the collector SMS has synced.';if(data.result==='duplicate')msg='This transaction ID has already been used for another successful payment.';showNotice(msg,'error');setLive(data.result==='not_found'?'Transaction not found yet':'Verification not completed',msg,'error');stopPolling();verifyButton.disabled=false;
  }).catch(function(){stopPolling();showNotice('Network/server error. Check your connection and retry.','error');setLive('Verification interrupted','The request did not receive a valid response. The payment has not been marked paid by this page.','error');verifyButton.disabled=false;});

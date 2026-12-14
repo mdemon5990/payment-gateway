@@ -15,7 +15,7 @@ Gateway merchant website-এর login session access করে না। Merchan
 1. Create a Checkout Page for the domain and configure that page's numbers/logo/methods.
 2. Assign the existing shared PBM key to this page (repeat for other pages; do not create a different key unless isolation is required).
 3. In the merchant server, authenticate the user, validate the amount the user entered, create a pending local order and use the trusted order amount.
-4. Call `POST /api/geteway/create-payment` with `checkout_page: 'your-page-slug'` and redirect to `checkout_url`. The same PBM key may be assigned to multiple pages; the page slug is required on each create/preflight request, and on v1 invoice lookup when multiple pages are assigned.
+4. Call `POST /api/geteway/create-payment` with `checkout_page: 'your-page-slug'` and redirect to `payment_url`. The same PBM key may be assigned to multiple pages; the page slug is required on each create/preflight request, and on v1 invoice lookup when multiple pages are assigned.
 5. Store `pp_id` and `order_id` in the merchant database.
 6. On `payment.paid`, verify the HMAC and call the Gateway status endpoint before fulfilling.
 
@@ -23,7 +23,7 @@ See the complete cURL/PHP example in `API_GUIDE_BN.md`.
 
 ## WordPress / WooCommerce
 
-Create a server-side WooCommerce payment gateway method. Use the WooCommerce order ID as `order_id`, read `get_total()` from the server-side order object, save `pp_id` in order meta and return a redirect result using `checkout_url`. The callback should validate `X-PB-Signature`, `X-PB-Timestamp` and `X-PB-Delivery`; then verify status before `payment_complete()`. The source package contains integration instructions, not a ready-to-install official WooCommerce plugin.
+Create a server-side WooCommerce payment gateway method. Use the WooCommerce order ID as `order_id`, read `get_total()` from the server-side order object, save `pp_id` in order meta and return a redirect result using `payment_url`. The callback should validate `X-PB-Signature`, `X-PB-Timestamp` and `X-PB-Delivery`; then verify status before `payment_complete()`. The source package contains integration instructions, not a ready-to-install official WooCommerce plugin.
 
 ## WHMCS
 
@@ -41,11 +41,11 @@ $response = Http::withHeaders([
     'Accept' => 'application/json'
 ])->post('https://payment-gateway.go.altare.global/api/geteway/create-payment', $payload);
 
-if (!$response->successful() || !$response->json('checkout_url')) {
+if (!$response->successful() || !$response->json('payment_url')) {
     throw new RuntimeException($response->json('message', 'Checkout could not be created.'));
 }
 
-return redirect()->away($response->json('checkout_url'));
+return redirect()->away($response->json('payment_url'));
 ```
 
 Keep the key in server `.env` or a secret manager, never in Blade/JS. Use a queued job for webhook processing.
@@ -60,6 +60,8 @@ The API is HTTPS + JSON and can be used from Node.js, Python, Java, .NET, WHMCS,
 `GET /api/geteway/transaction-history?checkout_page=your-page-slug&limit=50` with `X-API-Key: PBM_...` returns only that key's selected Checkout Page transactions. Use `next_cursor` as `before` to fetch the next page. Keep the same `checkout_page` selector for every page of results.
 
 
-## Customer GET Checkout Link
+## One Payment URL for Telegram / Website / App
 
-`POST /api/geteway/create-payment` creates the order-bound session and returns `payment_url` plus `pp_id`. The customer opens that URL with GET. An equivalent redirect endpoint is `GET /api/geteway/checkout/redirect?pp_id={pp_id}`, which responds with HTTP 302 to the correct `/checkout/{slug}/{pp_id}` page. Use the returned `payment_url` or this GET redirect link in an HTML anchor. The PBM secret stays on the merchant server; do not put it in browser code.
+`POST /api/geteway/create-payment` returns one complete unique `payment_url`, such as `https://payment-gateway.go.altare.global/pay/{pp_id}`. That exact URL is the only customer link to share. Normal GET opens the checkout page; the checkout page uses the same URL path with `X-PB-Checkout-Action: status` (GET), `verify` (POST) and `cancel` (POST). Put the returned URL into an HTML `<a href>` or Telegram inline keyboard button. The Gateway does not require a separate customer verify URL. `checkout_url` is a same-value legacy response alias only.
+
+A fixed URL without a `pp_id` cannot identify a particular customer, order or amount. The merchant's server must create the order-bound payment session first and then share the returned `payment_url`. The PBM secret never goes in the customer link.

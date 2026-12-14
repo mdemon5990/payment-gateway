@@ -1,2 +1,2 @@
-Payment Gateway Backend 4.8.6
-Merchant user identity enforcement, page-scoped SMS sender mapping and transaction history API.
+Payment Gateway Backend 4.8.7
+One unique GET payment_url is used for checkout display, live status and TxnID verification.

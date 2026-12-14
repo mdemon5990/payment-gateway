@@ -9,11 +9,12 @@ $assert = static function(bool $ok, string $label) use (&$checks): void {
     $checks++;
     if (!$ok) { fwrite(STDERR, 'FAIL: ' . $label . PHP_EOL); exit(1); }
 };
-$assert(str_contains($index, "const APP_BACKEND_VERSION = '4.8.8';"), 'backend version is updated');
+$assert(str_contains($index, "const APP_BACKEND_VERSION = '4.8.9';"), 'backend version is updated');
 $assert(str_contains($index, 'preg_match(\'#^/pay/([a-f0-9]{64})/?$#\', $path'), 'GET customer payment URL resolves to the checkout route');
 $assert(str_contains((string)file_get_contents(__DIR__ . '/htaccess.conf'), 'RewriteRule ^pay/([a-f0-9]{64})/?$ index.php [QSA,L]'), 'Apache rewrite sends the same payment URL to the PHP router');
 $assert(str_contains($checkout, "return rtrim(\$baseUrl, '/') . '/pay/' . \$token"), 'all new payments return one stable GET URL');
 $assert(str_contains($index, "\$publicBaseUrl.'/pay/{pp_id}'"), 'Admin exposes universal payment URL pattern');
+$assert(str_contains($index, 'id="backendBuildMarker">BACKEND v4.8.9') && str_contains($index, 'PUBLIC URL READY') && str_contains($index, 'PUBLIC URL REQUIRED'), 'Admin displays the deployed release marker and public URL status');
 $assert(str_contains($index, 'Generated Payment URLs') && str_contains($index, 'Copy URL') && str_contains($index, 'Open'), 'Admin lists actual generated payment URLs with copy/open actions');
 $assert(str_contains($index, 'Use the same Payment URL anywhere') && str_contains($index, "\$payment['payment_url']"), 'Admin shows the returned payment_url for website, app and Telegram integration');
 $assert(str_contains($index, 'Payment Links') && str_contains($index, 'Legacy Settings'), 'Admin navigation exposes Payment Links separately from legacy settings');

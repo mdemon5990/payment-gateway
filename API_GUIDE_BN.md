@@ -1,6 +1,6 @@
-# Payment Gateway API Guide 4.8.8
+# Payment Gateway API Guide 4.8.9
 
-Base URL: `https://payment-gateway.go.altare.global`
+Base URL: `https://sg-sgp04.altare.global:25168`
 
 এই API আপনার নিজের Payment Gateway-এর অংশ। কোনো PayStation, Deshi Pay বা অন্য Provider account/key লাগে না। Admin → API & Keys থেকে PBM Merchant API Key তৈরি করে আপনার website/server-এ ব্যবহার করবেন। PBM key browser JavaScript, public HTML, mobile app বা GitHub-এ রাখবেন না।
 
@@ -25,7 +25,7 @@ Admin → Checkout Pages → Create a checkout page থেকে প্রতি
 Page-এর customer URL format:
 
 ```text
-https://payment-gateway.go.altare.global/pay/{pp_id}
+https://sg-sgp04.altare.global:25168/pay/{pp_id}
 ```
 
 পুরোনো/global checkout-এর জন্য `/pay/{pp_id}` compatibility route রাখা হয়েছে। `pp_id` 256-bit random secret token; এটিকে public log বা support ticket-এ সম্পূর্ণ প্রকাশ করবেন না।
@@ -104,8 +104,8 @@ Successful response (`201`, or `200` when the same existing order is safely reus
   "payment_amount": "450.00",
   "pp_id": "64-character-random-payment-token",
   "payment_id": "64-character-random-payment-token",
-  "checkout_url": "https://payment-gateway.go.altare.global/pay/64-character-random-payment-token",
-  "payment_url": "https://payment-gateway.go.altare.global/pay/64-character-random-payment-token",
+  "checkout_url": "https://sg-sgp04.altare.global:25168/pay/64-character-random-payment-token",
+  "payment_url": "https://sg-sgp04.altare.global:25168/pay/64-character-random-payment-token",
   "order_id": "ORDER-1001",
   "user_id": "USER-1001",
   "amount": 450.0,
@@ -205,7 +205,7 @@ Only an open session belonging to the authenticated PBM key can be cancelled. A 
 Create Payment API response-এর `payment_url` হলো customer-এর জন্য একটিমাত্র reusable GET link:
 
 ```text
-GET https://payment-gateway.go.altare.global/pay/{pp_id}
+GET https://sg-sgp04.altare.global:25168/pay/{pp_id}
 ```
 
 এই URL Telegram Inline Keyboard, HTML/PHP website বা mobile app-এর URL button-এ সরাসরি বসান। সাধারণ browser GET করলে branded checkout page খুলবে। Checkout page নিজেই একই URL ব্যবহার করে:
@@ -217,7 +217,7 @@ GET https://payment-gateway.go.altare.global/pay/{pp_id}
 অর্থাৎ customer-এর জন্য আলাদা page URL, status URL বা verification URL Telegram/website-এ বসাতে হবে না। একই unique `payment_url` সব কাজের পরিচয় বহন করে। Verification ও cancel-এর জন্য POST method ব্যবহার হয়; GET request দিয়ে payment state পরিবর্তন করা হয় না।
 
 ```html
-<a href="https://payment-gateway.go.altare.global/pay/PP_ID_FROM_CREATE_RESPONSE">Pay Now</a>
+<a href="https://sg-sgp04.altare.global:25168/pay/PP_ID_FROM_CREATE_RESPONSE">Pay Now</a>
 ```
 
 Telegram inline button (bot backend-এ):
@@ -274,7 +274,7 @@ Verify signature and timestamp, validate invoice and amount, and process `X-PB-D
 
 ```php
 <?php
-$base = 'https://payment-gateway.go.altare.global';
+$base = 'https://sg-sgp04.altare.global:25168';
 $key = getenv('PAYMENT_GATEWAY_PBM_KEY');
 $order = [
     'checkout_page' => 'main-store',

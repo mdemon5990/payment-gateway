@@ -1,13 +1,13 @@
 {
   "info": {
-    "name": "Payment Gateway API v4.8.8 — Single Payment URL",
+    "name": "Payment Gateway API v4.8.9 — Single Payment URL",
     "description": "First-party Firebase-backed hosted checkout with multi-page PBM key selection. Each create response returns one /pay/{pp_id} customer URL; the same URL opens checkout, returns public status with X-PB-Checkout-Action: status and accepts TxnID verification with POST X-PB-Checkout-Action: verify. Includes a safe PBM-authenticated dry-run request; dry-run does not create a payment session or index (normal rate-limit counters may update). Keep secrets in local/current values only.",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
     {
       "key": "baseUrl",
-      "value": "https://payment-gateway.go.altare.global"
+      "value": "https://sg-sgp04.altare.global:25168"
     },
     {
       "key": "pbmKey",

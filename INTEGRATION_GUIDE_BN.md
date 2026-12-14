@@ -39,7 +39,7 @@ Create a unique add-funds invoice for each funding attempt. Validate the user-en
 $response = Http::withHeaders([
     'X-API-Key' => config('services.payment_gateway.key'),
     'Accept' => 'application/json'
-])->post('https://payment-gateway.go.altare.global/api/geteway/create-payment', $payload);
+])->post('https://sg-sgp04.altare.global:25168/api/geteway/create-payment', $payload);
 
 if (!$response->successful() || !$response->json('payment_url')) {
     throw new RuntimeException($response->json('message', 'Checkout could not be created.'));
@@ -62,6 +62,6 @@ The API is HTTPS + JSON and can be used from Node.js, Python, Java, .NET, WHMCS,
 
 ## One Payment URL for Telegram / Website / App
 
-`POST /api/geteway/create-payment` returns one complete unique `payment_url`, such as `https://payment-gateway.go.altare.global/pay/{pp_id}`. That exact URL is the only customer link to share. Normal GET opens the checkout page; the checkout page uses the same URL path with `X-PB-Checkout-Action: status` (GET), `verify` (POST) and `cancel` (POST). Put the returned URL into an HTML `<a href>` or Telegram inline keyboard button. The Gateway does not require a separate customer verify URL. `checkout_url` is a same-value legacy response alias only.
+`POST /api/geteway/create-payment` returns one complete unique `payment_url`, such as `https://sg-sgp04.altare.global:25168/pay/{pp_id}`. That exact URL is the only customer link to share. Normal GET opens the checkout page; the checkout page uses the same URL path with `X-PB-Checkout-Action: status` (GET), `verify` (POST) and `cancel` (POST). Put the returned URL into an HTML `<a href>` or Telegram inline keyboard button. The Gateway does not require a separate customer verify URL. `checkout_url` is a same-value legacy response alias only.
 
 A fixed URL without a `pp_id` cannot identify a particular customer, order or amount. The merchant's server must create the order-bound payment session first and then share the returned `payment_url`. The PBM secret never goes in the customer link.

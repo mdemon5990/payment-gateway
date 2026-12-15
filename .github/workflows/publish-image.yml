@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           VERSION="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "$BACKEND_DIR/VERSION.txt" | head -n 1 || true)"
           if [[ -z "$VERSION" ]]; then
-            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version (for example 4.9.0) was found."
+            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version (for example 4.9.1) was found."
             exit 1
           fi
           if ! grep -Fq "APP_BACKEND_VERSION = '$VERSION'" "$BACKEND_DIR/index.php"; then
@@ -150,6 +150,9 @@ jobs:
             geteway_dry_run_test.php
             geteway_transaction_history_test.php
             admin_get_checkout_link_test.php
+            admin_checkout_preview_test.php
+            admin_qr_sms_validation_test.php
+            retention_webhook_test.php
             public_payment_url_test.php
             tracking_number_checkout_test.php
           )
@@ -192,6 +195,18 @@ jobs:
           if [[ -f Android/tools/bridge_diagnostic_regression_test.py ]]; then
             python3 Android/tools/bridge_diagnostic_regression_test.py
           fi
+          if [[ -f Android/tools/parser_contract_test.py ]]; then
+            python3 Android/tools/parser_contract_test.py
+          fi
+
+      - name: Validate Checkout inline JavaScript
+        shell: bash
+        env:
+          BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
+        run: |
+          set -euo pipefail
+          node --version
+          python3 "$BACKEND_DIR/checkout_js_syntax_test.py"
 
   publish:
     name: Build and publish Altare Docker image

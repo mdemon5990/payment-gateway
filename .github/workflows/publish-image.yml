@@ -278,3 +278,4 @@ jobs:
             echo "- Immutable commit tag: \`$IMAGE:$SHA\`"
             echo "- Digest: \`$DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
+

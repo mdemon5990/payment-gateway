@@ -36,7 +36,7 @@ Only methods enabled in the assigned page are shown: bKash, Nagad, Rocket Person
 
 ## Tests
 
-Run `php -l` on all runtime/test PHP files, then run the included SMS parser, rate limit, Admin security/session, Geteway, TxnID claim, checkout number, checkout profile platform regression tests and `geteway_transaction_history_test.php`.
+Run `php -l` on all PHP files and every `*_test.php` file. The GitHub workflow runs the current PHP regression suite, Admin preview/QR validation, webhook retention, JSON validation, Android manifest checks, Android diagnostic regression and Android/PHP parser contract checks before building the image. The current package contains 19 PHP regression tests. Android source has been statically checked; an APK build still requires the Android SDK/Sketchware build environment.
 
 
 ## Developer tools
@@ -69,8 +69,27 @@ Merchant history: `GET /api/geteway/transaction-history?checkout_page=your-page&
 
 `POST /api/geteway/create-payment` returns one full, unique `payment_url` (`/pay?trackingNumber={trackingNumber}`). Use this exact link in Telegram Inline Keyboard, website or app. GET opens the page. The checkout page polls status and submits TxnID verification through the same URL path using `X-PB-Checkout-Action`; no separate customer verification URL is required. A static page URL without a payment token cannot represent an individual order or amount.
 
-### v4.9.1 Checkout notes
-- একই unique `payment_url` Website redirect, Telegram URL button এবং Android `Intent.ACTION_VIEW` দিয়ে default browser-এ খুলুন; client-এ আলাদা checkout form বা PBM key রাখবেন না।
-- Admin-এর প্রতিটি Checkout Page-এ আলাদা logo, Support contact, provider/account number, holder name, instruction, sender allowlist এবং timing সেট করা যায়। Existing payment session পুরোনো settings snapshot রাখে; নতুন settings নতুন link-এ প্রযোজ্য।
-- Static Bangla QR default disabled। Enable করতে allowlisted sender ID এবং actual incoming receipt SMS parser test লাগবে। এই release-এ কোনো live provider sample দিয়ে production QR compatibility নিশ্চিত করা হয়নি।
-- Standard customer phone/email fields API থেকে discard হয়; merchant support contact আলাদা। Custom metadata-তে customer contact data দেবেন না।
+
+## v4.9.1 additions
+- Admin-only Secure Live Preview per Checkout Page. Preview uses the production checkout renderer with synthetic demo details and disables all payment actions; it does not create Firebase payment sessions.
+- Android displays backend sender allowlist verification and PHP parser outcome. PHP is the canonical trust/parser decision; Android forwards potential provider payment SMS candidates when its local strict pattern does not parse them.
+- Android integration helper opens only same-gateway HTTPS `/pay` URLs in external browser.
+- Checkout primary labels and status messages have Bangla text; polling interval is bounded and derived from the page's timing configuration.
+- Bangla QR remains disabled by default until real provider SMS samples and live collector validation are supplied.
+
+
+## Admin-only Live Preview
+
+Admin → Payment Links / Checkout Pages → **Live Preview · Secure** opens the selected page using the actual Checkout HTML renderer and the saved brand, logo, payment methods, receiving accounts and instructions. It uses demo invoice/user/amount data, disables Verify/Cancel and does not create or mutate a payment session. It is available only inside the authenticated Admin session and sends noindex/no-store headers.
+
+## Sender trust and Android external Checkout
+
+Android forwards supported payment-like SMS candidates when its local parser cannot safely classify them; PHP remains the authoritative parser and exact sender-allowlist verifier. The app stores and displays the latest `sender_verified` / `sender_trust_result`. The Collector app also includes a hosted-checkout URL input and opens only an HTTPS `/pay?trackingNumber=...` URL on the configured gateway host in the external browser. Existing SMS collection, permissions, notifications, boot recovery and update controls are retained.
+
+## Bangla QR safety gate
+
+Static Bangla QR is disabled unless its HTTPS QR image is configured and an Admin validates a real incoming QR-payment SMS sample from each of bKash, Nagad and Rocket against that Checkout Page exact SMS sender allowlist. Validation stores only a SHA-256 sample hash and parsed result, not the raw sample text. This gate is not proof of live provider/acquirer integration; provider-issued QR and actual receiving SMS must be tested before enabling QR in production.
+
+## Retention and webhook delivery
+
+The cleanup process removes old terminal checkout sessions and delivered/failed webhook outbox records according to the configured retention window. Pending/sending webhook retries and canonical merchant payment history are preserved. Merchant confirmation should rely on PBM-authenticated status or the signed HMAC webhook, not a browser return.

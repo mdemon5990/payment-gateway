@@ -76,6 +76,8 @@ JSON body:
   "amount": 450.00,
   "currency": "BDT",
   "full_name": "Customer Name",
+  "email_address": "customer@example.com",
+  "mobile_number": "01712345678",
   "return_url": "https://merchant.example/payment-return",
   "cancel_url": "https://merchant.example/payment-cancel",
   "webhook_url": "https://merchant.example/payment-webhook",
@@ -87,7 +89,7 @@ JSON body:
 }
 ```
 
-Required: `order_id`, `amount`, customer name এবং স্পষ্ট `user_id`। `user_id` কখনো `order_id` থেকে অনুমান করা হয় না। Merchant site-এর backend-এ লগইন করা user-এর ID নিজের session/database থেকে নিতে হবে। Currency is currently BDT only. `full_name`/`customer_name` alias accepted. Customer phone, email and WhatsApp data are deliberately discarded and are not stored or sent in the paid webhook; merchant support contacts are configured separately in Admin → Checkout Pages. `order_id` may also be provided as `metadata.order_id`.
+Required: `order_id`, `amount`, customer name এবং স্পষ্ট `user_id`। `user_id` কখনো `order_id` থেকে অনুমান করা হয় না। Merchant site-এর backend-এ লগইন করা user-এর ID নিজের session/database থেকে নিতে হবে। Currency is currently BDT only. `full_name`/`customer_name`, `email_address`/`customer_email`, and `mobile_number`/`customer_mobile` aliases are accepted. Email/mobile are optional; supplied Bangladesh mobile numbers are normalized and validated. `order_id` may also be provided as `metadata.order_id`.
 
 Merchant server must calculate the amount from its own trusted order/cart database. Never accept an amount supplied only by browser JavaScript. Do not reuse an order ID for a different amount, user, customer, page or callback configuration.
 
@@ -143,6 +145,7 @@ Request example:
   "amount": 250.00,
   "currency": "BDT",
   "customer_name": "Customer Name",
+  "customer_mobile": "01712345678",
   "description": "Wallet deposit",
   "metadata": {"source": "telegram", "chat_user_id": "778899"},
   "return_url": "https://merchant.example/payment-return",
@@ -319,6 +322,8 @@ $order = [
     'amount' => 450.00,
     'currency' => 'BDT',
     'full_name' => 'Customer Name',
+    'email_address' => 'customer@example.com',
+    'mobile_number' => '01712345678',
     'return_url' => 'https://merchant.example/payment-return',
     'cancel_url' => 'https://merchant.example/payment-cancel',
     'webhook_url' => 'https://merchant.example/payment-webhook',
@@ -407,6 +412,7 @@ Content-Type: application/json
   "amount": 125.00,
   "currency": "BDT",
   "full_name": "Test Customer",
+  "mobile_number": "01712345678",
   "return_url": "https://merchant.example/payment-return",
   "cancel_url": "https://merchant.example/payment-cancel",
   "metadata": {"environment": "dry-run"}
@@ -438,3 +444,16 @@ X-API-Key: PBM_YOUR_MERCHANT_KEY
 ```
 
 Paid status-এর authoritative confirmation-এর জন্য `GET /api/geteway/status` বা signed `payment.paid` webhook যাচাই করুন; history list-কে real-time settlement proof হিসেবে ব্যবহার করবেন না।
+
+
+## Admin Live Checkout Preview (v4.9.1)
+Admin → Payment Links → প্রতিটি Checkout Page-এর পাশে **Live Preview · Secure** চাপুন। এটি authenticated Admin session-এর মধ্যে একই Checkout renderer দিয়ে profile-এর বর্তমান logo, brand, enabled method, receiving account ও instruction দেখায়। Preview-তে demo invoice/user/amount ব্যবহার হয়; Firebase payment session তৈরি হয় না এবং Verify/Cancel request বন্ধ থাকে। Preview URL অন্য কাউকে share করবেন না; Admin login ছাড়া এটি খুলবে না।
+
+## Android server-side sender verification
+Android SMS Collector সম্ভাব্য bKash/Nagad/Rocket SMS raw body-সহ backend-এ পাঠায়। Final trust ও parsing PHP backend-এর exact SMS sender allowlist এবং PHP parser নির্ধারণ করে। Batch response-এ `sender_verified`, `sender_trust_result`, `server_method`, `parser_status`, `server_parse_ok`, `transaction_saved` ও `duplicate_transaction` থাকে; Android Dashboard সর্বশেষ সার্ভার-যাচাই দেখায়।
+
+## Android external checkout browser helper
+Merchant Android integration create-payment response-এর `payment_url` ব্যবহার করবে। `BridgeApiClient.openCheckoutResponseInExternalBrowser(context, response)` শুধু configured Gateway host-এর HTTPS `/pay` URL-ই Android external browser chooser-এ খুলবে।
+
+## Bangla QR status
+Bangla QR default-এ disabled। Real bKash/Nagad/Rocket QR incoming SMS sample ও live Collector test ছাড়া QR-কে verified বা production-ready হিসেবে enable করবেন না। QR verification কেবল server parser-এর `bangla_qr_payment` transaction type এবং incoming credit record match হলে সফল হতে পারে।

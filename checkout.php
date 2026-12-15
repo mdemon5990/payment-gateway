@@ -20,8 +20,8 @@ function pb_checkout_defaults(): array {
             'enabled' => false,
             'display_name' => $label,
             'accounts' => [
-                'personal' => ['enabled' => false, 'label' => 'PERSONAL', 'holder_name' => '', 'number' => '', 'collector_sim_number' => '', 'instructions' => '', 'sort_order' => $sequence++],
-                'agent' => ['enabled' => false, 'label' => 'AGENT', 'holder_name' => '', 'number' => '', 'collector_sim_number' => '', 'instructions' => '', 'sort_order' => $sequence++]
+                'personal' => ['enabled' => false, 'label' => 'PERSONAL', 'number' => '', 'collector_sim_number' => '', 'instructions' => '', 'sort_order' => $sequence++],
+                'agent' => ['enabled' => false, 'label' => 'AGENT', 'number' => '', 'collector_sim_number' => '', 'instructions' => '', 'sort_order' => $sequence++]
             ]
         ];
     }
@@ -29,11 +29,7 @@ function pb_checkout_defaults(): array {
         'enabled' => false,
         'brand_name' => 'Payment Gateway',
         'logo_url' => '',
-        'home_url' => '',
-        'support_phone' => '',
-        'support_whatsapp' => '',
-        'support_email' => '',
-        'payment_note' => 'এই পেজে দেখানো সঠিক পরিমাণ পাঠান। সফল পেমেন্টের রসিদ থেকে TrxID লিখুন। / Send the exact amount, then enter the receipt TrxID.',
+        'payment_note' => 'Send the exact amount shown on this page, then enter your transaction ID.',
         'verify_sender_number' => false,
         'verify_recipient_sim' => false,
         'wait_seconds' => 10,
@@ -45,9 +41,9 @@ function pb_checkout_defaults(): array {
             'mode' => 'static',
             'image_url' => '',
             'merchant_name' => '',
-            'instructions' => 'সমর্থিত ব্যাংক/MFS অ্যাপে QR স্ক্যান করুন। Static QR হলে পেজে দেখানো সঠিক Amount লিখুন এবং পেমেন্টের আগে মার্চেন্টের নাম মিলিয়ে নিন। / Scan the QR, enter the exact amount and confirm the merchant name.',
-            'test_method' => '', 'test_sender_id' => '', 'test_signature' => '', 'tested_at' => 0,
-            'sort_order' => 99
+            'instructions' => 'Scan this Bangla QR or upload its image in a participating bank/MFS app where supported. For a static QR, enter the exact amount shown on this checkout and confirm the merchant name before paying.',
+            'sort_order' => 99,
+            'provider_sms_validation' => ['bkash'=>[], 'nagad'=>[], 'rocket'=>[]]
         ],
         'updated_at' => 0
     ];
@@ -101,29 +97,12 @@ function pb_checkout_settings(string $profileId = ''): array {
         $settings['sms_sender_allowlist'][$method] = array_values($clean);
     }
     $qr = is_array($settings['bangla_qr'] ?? null) ? $settings['bangla_qr'] : $defaults['bangla_qr'];
-    $qr['mode'] = 'static';
+    $qr['mode'] = 'static'; 
     $qr['image_url'] = pb_checkout_https_url((string)($qr['image_url'] ?? ''));
     $qr['sort_order'] = max(1, min(999, (int)($qr['sort_order'] ?? 99)));
     $settings['bangla_qr'] = array_replace($defaults['bangla_qr'], $qr);
-    $qrTestMethod = strtolower((string)($settings['bangla_qr']['test_method'] ?? ''));
-    $qrTestSender = u_lower(trim((string)($settings['bangla_qr']['test_sender_id'] ?? '')));
-    $qrTestSignature = strtolower((string)($settings['bangla_qr']['test_signature'] ?? ''));
-    $qrTested = in_array($qrTestMethod, ['bkash', 'nagad', 'rocket'], true)
-        && $qrTestSender !== ''
-        && preg_match('/^[a-f0-9]{64}$/', $qrTestSignature) === 1
-        && (int)($settings['bangla_qr']['tested_at'] ?? 0) > 0
-        && in_array($qrTestSender, $settings['sms_sender_allowlist'][$qrTestMethod] ?? [], true);
-    if (!empty($settings['bangla_qr']['enabled']) && !$qrTested) $settings['bangla_qr']['enabled'] = false;
     
-    $settings['home_url'] = pb_checkout_https_url((string)($settings['home_url'] ?? ''));
-    $settings['support_phone'] = u_substr(trim((string)($settings['support_phone'] ?? '')), 0, 32);
-    $whatsapp = preg_replace('/\D+/', '', (string)($settings['support_whatsapp'] ?? ''));
-    if (strpos($whatsapp, '0') === 0 && strlen($whatsapp) === 11) $whatsapp = '88' . $whatsapp;
-    if (strpos($whatsapp, '880') !== 0 || strlen($whatsapp) < 12 || strlen($whatsapp) > 15) $whatsapp = '';
-    $settings['support_whatsapp'] = $whatsapp;
-    $supportEmail = trim((string)($settings['support_email'] ?? ''));
-    $settings['support_email'] = $supportEmail !== '' && filter_var($supportEmail, FILTER_VALIDATE_EMAIL) ? $supportEmail : '';
-    unset($settings['support_note'], $settings['customer_phone'], $settings['customer_email']);
+    unset($settings['support_note'], $settings['support_whatsapp'], $settings['support_email'], $settings['support_phone'], $settings['customer_phone'], $settings['customer_email']);
     $settings['verify_sender_number'] = false;
     $settings['verify_recipient_sim'] = false;
     return $settings;
@@ -191,10 +170,9 @@ function pb_gateway_parse_sms(string $body): array {
     }
     $amount = 0.0;
     $amountPatterns = [
-        '/(?:\b(?:amount|received\s+amount|payment\s+amount|credited\s+amount)|পরিমাণ)\s*[:=]?\s*(?:(?:tk\.?|bdt|৳|taka|টাকা)\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)/iu',
+        '/\b(?:amount|received\s+amount|payment\s+amount|credited\s+amount)\s*[:=]?\s*(?:(?:tk\.?|bdt|৳|taka|টাকা)\s*)?([0-9][0-9,]*(?:\.[0-9]{1,2})?)/iu',
         '/(?:tk\.?|bdt|৳|taka|টাকা)\s*[:=\-]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/iu',
-        '/([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:tk\.?|bdt|৳|taka|টাকা)/iu',
-        '/(?:credited|debited|transferred|received)\s+(?:with\s+)?(?:tk\.?|bdt|৳)?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)/iu'
+        '/([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*(?:tk\.?|bdt|৳|taka|টাকা)/iu'
     ];
     foreach ($amountPatterns as $pattern) {
         if (preg_match($pattern, $body, $m)) { $amount = (float)str_replace(',', '', $m[1]); break; }
@@ -213,18 +191,12 @@ function pb_gateway_parse_sms(string $body): array {
 
     $type = 'other_payment';
     if ($hasQr) $type = 'bangla_qr_payment';
-    elseif (preg_match('/\bnpsb\b/i', $body)) $type = 'npsb_transfer';
     elseif ($hasCashIn) $type = 'cash_in';
     elseif ($hasCashOut) $type = 'cash_out';
     elseif (preg_match('/you\s+have\s+received\s+payment|payment\s+received|received\s+payment|\bpayment\b.{0,50}\breceived\b/i', $body)) $type = 'payment_received';
     elseif (preg_match('/you\s+have\s+received|money\s+received|received\s+from/i', $body)) $type = 'send_money';
-    elseif (preg_match('/you\s+have\s+sent|you\s+sent|sent\s+to|send\s+money|p2p\s+transfer|person\s+to\s+person/i', $body)) $type = 'send_money';
-    elseif (preg_match('/merchant\s+payment|payment\s+tk|payment\s+successful|\bpayment\b/i', $body)) $type = 'payment';
-    elseif (preg_match('/bill\s+pay|bill\s+payment/i', $body)) $type = 'bill_payment';
-    elseif (preg_match('/add\s+money/i', $body)) $type = 'add_money';
-    elseif (preg_match('/remittance/i', $body)) $type = 'remittance';
-    elseif (preg_match('/recharge|top[ -]?up/i', $body)) $type = 'mobile_recharge';
-    elseif (preg_match('/\bcredited\b/i', $body)) $type = 'money_received';
+    elseif (preg_match('/send\s+money|p2p/i', $body)) $type = 'send_money';
+    elseif (preg_match('/\bpayment\b/i', $body)) $type = 'payment';
 
     
     
@@ -290,6 +262,17 @@ function pb_checkout_public_base_url(): string {
     return pb_checkout_https_url($scheme . '://' . $host, true);
 }
 
+function pb_checkout_qr_sms_validation_ready(array $qr, array $senderAllowlist = []): bool {
+    $checks = is_array($qr['provider_sms_validation'] ?? null) ? $qr['provider_sms_validation'] : [];
+    foreach (['bkash', 'nagad', 'rocket'] as $provider) {
+        $check = is_array($checks[$provider] ?? null) ? $checks[$provider] : [];
+        $sender = u_lower(trim((string)($check['sender_id'] ?? '')));
+        $allow = is_array($senderAllowlist[$provider] ?? null) ? array_map(static fn($v) => u_lower(trim((string)$v)), $senderAllowlist[$provider]) : [];
+        if (empty($check['verified']) || ($check['parser_version'] ?? '') !== 'sms-v1' || $sender === '' || !in_array($sender, $allow, true)) return false;
+    }
+    return true;
+}
+
 function pb_checkout_clean_options(array $settings): array {
     $options = [];
     $stableIndex = 0;
@@ -309,7 +292,6 @@ function pb_checkout_clean_options(array $settings): array {
                 'method_name' => u_substr($displayName, 0, 40),
                 'account_type' => $accountType,
                 'label' => strtoupper($accountType),
-                'holder_name' => u_substr(trim((string)($account['holder_name'] ?? '')), 0, 80),
                 'number' => u_substr($number, 0, 40),
                 'collector_sim_number' => u_substr(trim((string)($account['collector_sim_number'] ?? '')), 0, 40),
                 'instructions' => u_substr(trim((string)($account['instructions'] ?? '')), 0, 500),
@@ -320,10 +302,10 @@ function pb_checkout_clean_options(array $settings): array {
     }
     $qr = is_array($settings['bangla_qr'] ?? null) ? $settings['bangla_qr'] : [];
     $qrImage = pb_checkout_https_url((string)($qr['image_url'] ?? ''));
-    if (!empty($qr['enabled']) && $qrImage !== '') {
+    if (!empty($qr['enabled']) && $qrImage !== '' && pb_checkout_qr_sms_validation_ready($qr, is_array($settings['sms_sender_allowlist'] ?? null) ? $settings['sms_sender_allowlist'] : [])) {
         $options[] = [
             'id' => 'bangla_qr', 'method' => 'bangla_qr',
-            'method_name' => 'Bangla QR', 'account_type' => 'qr', 'label' => 'SCAN & PAY',
+            'method_name' => 'Bangla QR', 'account_type' => 'qr', 'label' => 'স্ক্যান করে পেমেন্ট',
             'number' => '', 'collector_sim_number' => '', 'instructions' => u_substr(trim((string)($qr['instructions'] ?? '')), 0, 500),
             'qr_image_url' => $qrImage,
             'qr_merchant_name' => u_substr(trim((string)($qr['merchant_name'] ?? '')), 0, 80),
@@ -363,20 +345,14 @@ function pb_checkout_normalize_bd_mfs_number(string $raw): string {
 
 function pb_checkout_save_from_post(array $post, array $existingSettings = []): array {
     $settings = pb_checkout_defaults();
+    $existingQr = is_array($existingSettings['bangla_qr'] ?? null) ? $existingSettings['bangla_qr'] : [];
+    $existingValidation = is_array($existingQr['provider_sms_validation'] ?? null) ? $existingQr['provider_sms_validation'] : $settings['bangla_qr']['provider_sms_validation'];
     $settings['enabled'] = isset($post['checkout_enabled']);
     $brand = trim((string)($post['brand_name'] ?? 'Payment Gateway'));
     $settings['brand_name'] = u_substr($brand !== '' ? $brand : 'Payment Gateway', 0, 80);
     $logoUrl = trim((string)($post['logo_url'] ?? ''));
     if ($logoUrl !== '' && pb_checkout_https_url($logoUrl) === '') throw new RuntimeException('Logo URL must be a valid HTTPS URL.');
     $settings['logo_url'] = $logoUrl;
-    $homeUrl = trim((string)($post['home_url'] ?? ''));
-    if ($homeUrl !== '' && pb_checkout_https_url($homeUrl) === '') throw new RuntimeException('Home URL must be a valid HTTPS URL.');
-    $settings['home_url'] = $homeUrl;
-    $settings['support_phone'] = u_substr(trim((string)($post['support_phone'] ?? '')), 0, 32);
-    $settings['support_whatsapp'] = preg_replace('/\D+/', '', (string)($post['support_whatsapp'] ?? ''));
-    $supportEmail = trim((string)($post['support_email'] ?? ''));
-    if ($supportEmail !== '' && (!filter_var($supportEmail, FILTER_VALIDATE_EMAIL) || strlen($supportEmail) > 180)) throw new RuntimeException('Support email is invalid.');
-    $settings['support_email'] = $supportEmail;
     $settings['payment_note'] = u_substr(trim((string)($post['payment_note'] ?? '')), 0, 500);
     $settings['verify_sender_number'] = false;
     $settings['verify_recipient_sim'] = false;
@@ -401,52 +377,15 @@ function pb_checkout_save_from_post(array $post, array $existingSettings = []): 
     if ($qrImage !== '' && pb_checkout_https_url($qrImage) === '') throw new RuntimeException('Bangla QR image must be a valid HTTPS URL from your bank/acquirer.');
     $qrEnabled = isset($post['qr_enabled']);
     if ($qrEnabled && $qrImage === '') throw new RuntimeException('Upload your acquirer-issued Static Bangla QR image to a public HTTPS location and enter its URL.');
-    $qrTestMethod = strtolower(trim((string)($post['qr_test_method'] ?? '')));
-    $qrTestSender = u_lower(trim((string)($post['qr_test_sender_id'] ?? '')));
-    $qrTestSample = trim((string)($post['qr_test_sms_sample'] ?? ''));
-    $qrTestSignature = '';
-    $qrTestedAt = 0;
-    $qrMerchantName = u_substr(trim((string)($post['qr_merchant_name'] ?? '')), 0, 80);
-    if ($qrEnabled) {
-        if (!in_array($qrTestMethod, ['bkash', 'nagad', 'rocket'], true)) throw new RuntimeException('Before enabling Bangla QR, select the MFS provider used in the real incoming receipt SMS.');
-        if ($qrTestSender === '' || !preg_match('/^[\p{L}0-9._-]{2,40}$/u', $qrTestSender)) throw new RuntimeException('Enter the exact SMS sender ID from the receiving SIM.');
-        if (!in_array($qrTestSender, $settings['sms_sender_allowlist'][$qrTestMethod] ?? [], true)) throw new RuntimeException('The QR test sender ID must also be in the selected provider sender allowlist.');
-
-        if ($qrTestSample !== '') {
-            if (strlen($qrTestSample) < 20 || strlen($qrTestSample) > 1500) throw new RuntimeException('Paste one real incoming QR payment SMS sample (20–1500 characters) for parser testing.');
-            $qrParsed = pb_gateway_parse_sms($qrTestSample);
-            if (empty($qrParsed['ok']) || ($qrParsed['transaction_type'] ?? '') !== 'bangla_qr_payment' || ($qrParsed['direction'] ?? '') !== 'credit' || (float)($qrParsed['amount'] ?? 0) <= 0 || trim((string)($qrParsed['txn_id'] ?? '')) === '') {
-                throw new RuntimeException('The SMS sample did not parse as a complete incoming Bangla QR payment. Keep QR disabled and verify the actual provider SMS format.');
-            }
-            $qrTestSignature = hash('sha256', $qrTestMethod . '|' . $qrTestSender . '|' . $qrImage . '|' . $qrMerchantName . '|' . pb_gateway_normalize_sms_digits($qrTestSample));
-            $qrTestedAt = time();
-        } else {
-            // Preserve prior server-side evidence only when all QR identity inputs remain unchanged.
-            $oldQr = is_array($existingSettings['bangla_qr'] ?? null) ? $existingSettings['bangla_qr'] : [];
-            $sameEvidenceContext = strtolower((string)($oldQr['test_method'] ?? '')) === $qrTestMethod
-                && u_lower(trim((string)($oldQr['test_sender_id'] ?? ''))) === $qrTestSender
-                && pb_checkout_https_url((string)($oldQr['image_url'] ?? '')) === $qrImage
-                && u_substr(trim((string)($oldQr['merchant_name'] ?? '')), 0, 80) === $qrMerchantName;
-            $oldSignature = strtolower((string)($oldQr['test_signature'] ?? ''));
-            $oldTestedAt = (int)($oldQr['tested_at'] ?? 0);
-            if (!$sameEvidenceContext || preg_match('/^[a-f0-9]{64}$/', $oldSignature) !== 1 || $oldTestedAt <= 0) {
-                throw new RuntimeException('Paste a real incoming QR payment SMS sample again. A previous test can only be reused when the provider, sender, QR image and merchant name are unchanged.');
-            }
-            $qrTestSignature = $oldSignature;
-            $qrTestedAt = $oldTestedAt;
-        }
-    }
+    if ($qrEnabled && !pb_checkout_qr_sms_validation_ready(['provider_sms_validation'=>$existingValidation], $settings['sms_sender_allowlist'])) throw new RuntimeException('Bangla QR cannot be enabled yet. Validate one real incoming QR payment SMS from each of bKash, Nagad and Rocket in the Admin QR validation section first.');
     $settings['bangla_qr'] = [
         'enabled' => $qrEnabled,
         'mode' => 'static',
         'image_url' => $qrImage,
-        'merchant_name' => $qrMerchantName,
+        'merchant_name' => u_substr(trim((string)($post['qr_merchant_name'] ?? '')), 0, 80),
         'instructions' => u_substr(trim((string)($post['qr_instructions'] ?? '')), 0, 500),
-        'test_method' => $qrEnabled ? $qrTestMethod : '',
-        'test_sender_id' => $qrEnabled ? $qrTestSender : '',
-        'test_signature' => $qrTestSignature,
-        'tested_at' => $qrTestedAt,
-        'sort_order' => max(1, min(999, (int)($post['qr_sort_order'] ?? 99)))
+        'sort_order' => max(1, min(999, (int)($post['qr_sort_order'] ?? 99))),
+        'provider_sms_validation' => $existingValidation
     ];
 
     $defaultSequence = 1;
@@ -469,7 +408,6 @@ function pb_checkout_save_from_post(array $post, array $existingSettings = []): 
             $accounts[$accountType] = [
                 'enabled' => $enabled,
                 'label' => $accountLabel,
-                'holder_name' => u_substr(trim((string)($post[$method . '_' . $accountType . '_holder_name'] ?? '')), 0, 80),
                 'number' => $number,
                 'collector_sim_number' => $collectorSim,
                 'instructions' => u_substr(trim((string)($post[$method . '_' . $accountType . '_instructions'] ?? '')), 0, 500),
@@ -714,9 +652,11 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
     $customerName = trim((string)($body['customer_name'] ?? ($customer['name'] ?? '')));
     if (strlen($customerName) > 100) throw new InvalidArgumentException('customer_name is limited to 100 characters.');
     if ($source === 'merchant_api' && $customerName === '') throw new InvalidArgumentException('customer_name is required for Merchant API orders.');
-    // Customer phone/email/WhatsApp are deliberately not collected. Merchant support details live on the page profile.
-    $customerEmail = '';
-    $customerMobile = '';
+    $customerEmail = trim((string)($body['customer_email'] ?? ''));
+    if ($customerEmail !== '' && (!filter_var($customerEmail, FILTER_VALIDATE_EMAIL) || strlen($customerEmail) > 180)) throw new InvalidArgumentException('customer_email is invalid.');
+    $customerMobileRaw = trim((string)($body['customer_mobile'] ?? ''));
+    $customerMobile = $customerMobileRaw === '' ? '' : pb_checkout_normalize_bd_mfs_number($customerMobileRaw);
+    if ($customerMobileRaw !== '' && $customerMobile === '') throw new InvalidArgumentException('customer_mobile must be a valid Bangladesh mobile number.');
     $externalUserId = trim((string)($body['user_id'] ?? ($body['external_user_id'] ?? '')));
     if ($externalUserId !== '' && (!preg_match('/^[A-Za-z0-9._:@\/-]{1,128}$/', $externalUserId))) throw new InvalidArgumentException('user_id may contain letters, numbers, dot, underscore, colon, slash and hyphen only.');
     if ($source !== 'admin' && $externalUserId === '') throw new InvalidArgumentException('user_id is required so the merchant account can be credited after payment.');
@@ -770,6 +710,8 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
         'checkout_profile_name' => (string)($profileBundle['name'] ?? ''),
         'description' => u_substr(trim((string)($body['description'] ?? '')), 0, 180),
         'customer_name' => u_substr($customerName, 0, 100),
+        'customer_email' => $customerEmail,
+        'customer_mobile' => $customerMobile,
         'external_user_id' => u_substr($externalUserId, 0, 128),
         'metadata' => $metadata,
         'merchant_name' => (string)$settings['brand_name'],
@@ -785,17 +727,13 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
             'profile_slug' => (string)($profileBundle['slug'] ?? ''),
             'profile_name' => (string)($profileBundle['name'] ?? ''),
             'logo_url' => (string)$settings['logo_url'],
-            'home_url' => (string)($settings['home_url'] ?? ''),
-            'support_phone' => (string)($settings['support_phone'] ?? ''),
-            'support_whatsapp' => (string)($settings['support_whatsapp'] ?? ''),
-            'support_email' => (string)($settings['support_email'] ?? ''),
             'payment_note' => (string)$settings['payment_note'],
             'bangla_qr' => is_array($settings['bangla_qr'] ?? null) ? $settings['bangla_qr'] : [],
             
             'verify_sender_number' => false,
             'verify_recipient_sim' => false,
-            'wait_seconds' => max(0, min(60, (int)($settings['wait_seconds'] ?? 10))),
-            'poll_interval_ms' => max(500, min(3000, (int)($settings['poll_interval_ms'] ?? 500)))
+            'wait_seconds' => max(0, min(60, (int)($key['record']['wait_seconds'] ?? $settings['wait_seconds']))),
+            'poll_interval_ms' => max(500, min(3000, (int)($key['record']['poll_interval_ms'] ?? $settings['poll_interval_ms'])))
         ],
         'source' => $source,
         'created_at' => time(),
@@ -846,6 +784,8 @@ function pb_checkout_create_session_record(array $body, array $key, string $sour
             && strtoupper((string)($existingSession['currency'] ?? '')) === $currency
             && hash_equals((string)($existingSession['external_user_id'] ?? ''), $externalUserId)
             && hash_equals((string)($existingSession['customer_name'] ?? ''), $customerName)
+            && hash_equals((string)($existingSession['customer_email'] ?? ''), $customerEmail)
+            && hash_equals((string)($existingSession['customer_mobile'] ?? ''), $customerMobile)
             && (string)($existingSession['source'] ?? '') === $source
             && (string)($existingSession['checkout_profile_id'] ?? '') === (string)($profileBundle['id'] ?? '')
             && (string)($existingSession['return_url'] ?? '') === $returnUrl
@@ -1184,14 +1124,19 @@ function pb_checkout_return_link(string $url, string $token, string $status = 's
     return $base . '?' . http_build_query($query, '', '&', PHP_QUERY_RFC3986) . (isset($parts['fragment']) ? '#' . $parts['fragment'] : '');
 }
 
-function pb_checkout_page(string $token): void {
+function pb_checkout_page(string $token, ?array $previewRecord = null): void {
     header('Cache-Control: no-store, no-cache, must-revalidate, max-age=0');
     header('Pragma: no-cache');
     header('Referrer-Policy: no-referrer');
     header('X-Robots-Tag: noindex, nofollow, noarchive');
     header('Content-Type: text/html; charset=utf-8');
+    $isAdminPreview = is_array($previewRecord);
     $session = [];
-    try { $session = pb_checkout_get_session($token); } catch (Throwable $e) { $session = []; }
+    if ($isAdminPreview) {
+        $session = ['record' => $previewRecord];
+    } else {
+        try { $session = pb_checkout_get_session($token); } catch (Throwable $e) { $session = []; }
+    }
     $error = '';
     if (!$session) { http_response_code(404); $error = 'This payment link is invalid or no longer available.'; }
     elseif ($session) {
@@ -1199,7 +1144,7 @@ function pb_checkout_page(string $token): void {
         $requestedSlug = strtolower(trim((string)($GLOBALS['PB_CHECKOUT_REQUEST_SLUG'] ?? '')));
         if ($requestedSlug !== '' && ($expectedSlug === '' || !hash_equals($expectedSlug, $requestedSlug))) { http_response_code(404); $session = []; $error = 'This checkout page is not available.'; }
     }
-    if ($session) {
+    if ($session && !$isAdminPreview) {
         $session = pb_checkout_reconcile_session($session);
         $session = pb_checkout_refresh_expiry($session);
         $session = pb_checkout_recover_stale_session($session);
@@ -1208,17 +1153,12 @@ function pb_checkout_page(string $token): void {
     $snapshot = is_array($record['page_snapshot'] ?? null) ? $record['page_snapshot'] : [];
     $brand = trim((string)($snapshot['brand_name'] ?? 'Payment Gateway')) ?: 'Payment Gateway';
     $logo = pb_checkout_https_url((string)($snapshot['logo_url'] ?? ''));
-    $homeUrl = pb_checkout_https_url((string)($snapshot['home_url'] ?? ''));
-    $supportPhone = trim((string)($snapshot['support_phone'] ?? ''));
-    $supportPhoneHref = preg_replace('/[^0-9+]/', '', $supportPhone);
-    $supportWhatsapp = preg_replace('/\D+/', '', (string)($snapshot['support_whatsapp'] ?? ''));
-    $supportEmail = trim((string)($snapshot['support_email'] ?? ''));
     $options = is_array($record['available_options'] ?? null) ? $record['available_options'] : [];
     $status = strtolower((string)($record['status'] ?? 'open'));
     $amount = (float)($record['amount'] ?? 0);
     $orderId = (string)($record['order_id'] ?? $record['invoice_id'] ?? '');
-    $returnLink = pb_checkout_return_link((string)($record['return_url'] ?? ''), $token, 'success', $orderId);
-    $cancelLink = pb_checkout_return_link((string)($record['cancel_url'] ?? ''), $token, 'cancelled', $orderId);
+    $returnLink = $isAdminPreview ? '' : pb_checkout_return_link((string)($record['return_url'] ?? ''), $token, 'success', $orderId);
+    $cancelLink = $isAdminPreview ? '' : pb_checkout_return_link((string)($record['cancel_url'] ?? ''), $token, 'cancelled', $orderId);
     $externalUserId = trim((string)($record['external_user_id'] ?? ''));
     $customerName = trim((string)($record['customer_name'] ?? ''));
     $optionsJson = json_encode($options, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT);
@@ -1230,223 +1170,204 @@ function pb_checkout_page(string $token): void {
         if (in_array($method, ['bkash','nagad','rocket','bangla_qr'], true)) $availableMethods[$method] = true;
     }
     $providerMeta = [
-        'bkash'=>['name'=>'bKash','sub'=>'মোবাইল ব্যাংকিং · Mobile financial service','logo'=>'bKash','class'=>'bkash'],
-        'nagad'=>['name'=>'Nagad','sub'=>'ডিজিটাল ব্যাংকিং · Digital financial service','logo'=>'নগদ','class'=>'nagad'],
-        'rocket'=>['name'=>'Rocket','sub'=>'ডাচ্-বাংলা ব্যাংকিং · DBBL Mobile Banking','logo'=>'ROCKET','class'=>'rocket'],
-        'bangla_qr'=>['name'=>'Bangla QR','sub'=>'সমর্থিত অ্যাপে QR স্ক্যান করুন','logo'=>'QR','class'=>'qr']
+        'bkash'=>['name'=>'bKash','sub'=>'মোবাইল ফাইন্যান্সিয়াল সার্ভিস','logo'=>'bKash','class'=>'bkash'],
+        'nagad'=>['name'=>'Nagad','sub'=>'ডিজিটাল ফাইন্যান্সিয়াল সার্ভিস','logo'=>'নগদ','class'=>'nagad'],
+        'rocket'=>['name'=>'Rocket','sub'=>'ডাচ্-বাংলা মোবাইল ব্যাংকিং','logo'=>'ROCKET','class'=>'rocket'],
+        'bangla_qr'=>['name'=>'বাংলা QR','sub'=>'যাচাইকৃত QR পেমেন্ট','logo'=>'QR','class'=>'qr']
     ];
-    $initialNotice = $error;
-    if ($initialNotice === '' && $status === 'paid') $initialNotice = 'Payment has been verified by the gateway.';
-    elseif ($initialNotice === '' && $status === 'expired') $initialNotice = 'This payment link has expired.';
-    elseif ($initialNotice === '' && $status === 'cancelled') $initialNotice = 'This payment was cancelled.';
-    elseif ($initialNotice === '' && $status === 'verifying') $initialNotice = 'Verification is already running. We are checking the latest payment status.';
+    $initialNotice = $isAdminPreview ? 'এটি Admin Live Preview। এখানে কোনো বাস্তব পেমেন্ট তৈরি হবে না এবং Verify/Cancel বন্ধ রাখা হয়েছে।' : $error;
+    if (!$isAdminPreview && $initialNotice === '' && $status === 'paid') $initialNotice = 'Payment has been verified by the gateway.';
+    elseif (!$isAdminPreview && $initialNotice === '' && $status === 'expired') $initialNotice = 'This payment link has expired.';
+    elseif (!$isAdminPreview && $initialNotice === '' && $status === 'cancelled') $initialNotice = 'This payment was cancelled.';
+    elseif (!$isAdminPreview && $initialNotice === '' && $status === 'verifying') $initialNotice = 'Verification is already running. We are checking the latest payment status.';
     $expiresAt = (int)($record['expires_at'] ?? 0);
+    $verifyWaitSeconds = max(0, min(60, (int)($snapshot['wait_seconds'] ?? 10)));
+    $paymentPollIntervalMs = max(1500, min(5000, (int)($snapshot['poll_interval_ms'] ?? 500) * 4));
     $description = trim((string)($record['description'] ?? ''));
     ?>
 <!doctype html>
 <html lang="bn">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta name="theme-color" content="#f7f8fc"><title><?=h($brand)?> · নিরাপদ পেমেন্ট</title>
+<meta name="theme-color" content="#f7f8fc"><title><?=h($brand)?> · নিরাপদ পেমেন্ট চেকআউট</title>
 <style>
-:root{color-scheme:light;--ink:#1e293b;--muted:#6d7f9a;--line:#e7edf6;--soft:#f5f8fc;--blue:#0057d0;--blue-soft:#eaf2ff;--green:#00a884;--red:#d64b5c;--shadow:0 16px 48px rgba(0,55,130,.10)}
-*{box-sizing:border-box}html{min-height:100%;background:var(--soft)}body{margin:0;min-height:100vh;min-height:100dvh;background:linear-gradient(180deg,#f4f8ff 0,#f8fafd 55%,#f4f7fb 100%);color:var(--ink);font-family:Inter,"Noto Sans Bengali",system-ui,-apple-system,"Segoe UI",Arial,sans-serif;padding:18px 12px calc(104px + env(safe-area-inset-bottom,0px))}
-button,input,select{font:inherit}button{touch-action:manipulation}a{color:inherit}#checkout-root{width:100%;max-width:650px;margin:0 auto;background:#fff;border:1px solid #eaf0f7;border-radius:17px;overflow:hidden;box-shadow:var(--shadow)}
-.topbar{height:52px;display:flex;justify-content:space-between;align-items:center;padding:0 16px;background:#fff;border-bottom:1px solid #edf1f7}.home-link,.home-placeholder{width:34px;height:34px;display:grid;place-items:center;border:1px solid #e8eef7;border-radius:10px;color:#71839d;text-decoration:none;background:#fff}.home-link svg{width:17px;height:17px}.cancel-btn{width:34px;height:34px;border:1px solid #f0dfe3;border-radius:10px;background:#fff;color:#c74a5c;font-size:20px;line-height:1;cursor:pointer}.cancel-btn:disabled{opacity:.35;cursor:not-allowed}
-.brand-area{display:flex;align-items:center;justify-content:center;gap:14px;padding:22px 18px 16px;text-align:center}.merchant-logo{width:74px;height:74px;border-radius:50%;object-fit:contain;border:1px solid #e6edf7;background:#fff;padding:5px;box-shadow:0 3px 12px #0057d00d}.merchant-mark{width:74px;height:74px;border-radius:50%;display:grid;place-items:center;background:linear-gradient(145deg,#0057d0,#4b83db);color:#fff;font-weight:900;font-size:20px;letter-spacing:-1px}.brand-copy{min-width:0}.merchant-title{font-weight:800;font-size:20px;color:#536984;overflow-wrap:anywhere}.secure-note{margin-top:5px;color:#8b9bb1;font-size:10px;font-weight:700;letter-spacing:.09em;text-transform:uppercase}
-.top-tabs{display:flex;justify-content:center;align-items:center;gap:7px;padding:0 12px 18px}.top-tab{display:flex;align-items:center;gap:8px;border:1px solid transparent;background:#fff;color:#71829a;border-radius:11px;padding:9px 13px;font-size:12px;font-weight:750;cursor:pointer}.top-tab svg{width:18px;height:18px;stroke:currentColor;fill:none;stroke-width:1.6}.top-tab.active{background:#f1f6ff;color:var(--blue);border-color:#e3edff}
-.method-bar{background:var(--blue);color:#fff;padding:11px 12px;text-align:center;font-size:14px;font-weight:800;letter-spacing:.01em}.content{padding:19px 19px 22px}.tab-content[hidden],.pay-dock[hidden],.terminal-view[hidden]{display:none!important}.amount-card{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:14px 16px;margin-bottom:17px;border-radius:13px;background:#f5f8fd;border:1px solid #eaf0f8}.amount-label{font-size:10px;font-weight:800;color:#8292a9;text-transform:uppercase;letter-spacing:.08em}.amount-value{font-size:25px;font-weight:900;color:var(--blue);white-space:nowrap}.notice{padding:11px 13px;margin:0 0 15px;border:1px solid #e4ebf5;border-radius:11px;background:#f8fbff;color:#56677f;font-size:12px;line-height:1.5}.notice.error{background:#fff6f6;border-color:#f3d9dc;color:#a73748}.notice.success{background:#f0fbf7;border-color:#d2f0e4;color:#087b5d}.notice[hidden]{display:none}
-.section-title{display:flex;align-items:center;gap:9px;margin:18px 0 11px;font-size:13px;font-weight:850;color:#33445d}.step-number{width:23px;height:23px;border-radius:8px;background:#eaf2ff;color:var(--blue);display:grid;place-items:center;font-size:11px;font-weight:900}.method-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}.method-card{position:relative;display:flex;align-items:center;gap:10px;min-width:0;min-height:76px;padding:12px;border:1px solid #e4eaf3;border-radius:12px;background:#fff;text-align:left;cursor:pointer;transition:.16s}.method-card:hover,.method-card.selected{border-color:#9bbbe9;box-shadow:0 0 0 3px #0057d00c;background:#f9fbff}.method-logo{width:46px;height:41px;display:grid;place-items:center;border-radius:10px;color:#fff;font-weight:900;font-size:13px;flex:0 0 auto}.method-logo.bkash{background:#e2136e}.method-logo.nagad{background:linear-gradient(140deg,#ed7925,#e84d2c);font-size:16px}.method-logo.rocket{background:#5c2b85;font-size:10px}.method-logo.qr{background:#263d60;font-size:18px}.method-text{min-width:0;display:flex;flex-direction:column;gap:3px}.method-text strong{font-size:13px;color:#33445d}.method-text small{font-size:10px;color:#8b9ab0;line-height:1.35}.method-check{margin-left:auto;width:19px;height:19px;display:grid;place-items:center;border:1px solid #dce4f0;border-radius:50%;font-size:11px;color:transparent;flex:0 0 auto}.method-card.selected .method-check{background:var(--blue);border-color:var(--blue);color:#fff}
-.account-area{margin-top:17px}.account-area[hidden],.selected-panel[hidden]{display:none}.account-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.account-choice{border:1px solid #e3eaf4;background:#fff;border-radius:11px;padding:12px;text-align:left;cursor:pointer;min-width:0}.account-choice.selected{border-color:var(--blue);background:#f5f9ff;box-shadow:0 0 0 3px #0057d00d}.account-choice .type{display:block;font-size:10px;color:#8292a9;font-weight:800;letter-spacing:.08em;text-transform:uppercase}.account-choice strong{display:block;margin-top:5px;font-size:14px}.account-choice small{display:block;margin-top:4px;color:#8999ae;font-size:10px;overflow-wrap:anywhere}
-.selected-panel{margin-top:16px;padding:15px;border:1px solid #e4ebf6;border-radius:13px;background:#fbfcff}.selected-heading{font-size:14px;font-weight:850;margin:0 0 6px}.instructions{font-size:12px;color:#687b95;line-height:1.6;margin:0 0 11px;white-space:pre-line}.account-holder,.amount-copy-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 12px;margin:9px 0;border:1px solid #e6edf6;border-radius:10px;background:#f8fafd;font-size:12px;color:#61738c}.account-holder strong,.amount-copy-row strong{color:#263b58}.amount-copy-row{flex-wrap:wrap}.number-row{display:flex;align-items:center;gap:9px;margin:10px 0;padding:11px 12px;border:1px dashed #c8d7ec;border-radius:10px;background:#fff}.number-value{font-size:18px;font-weight:900;color:#243a5a;overflow-wrap:anywhere;flex:1}.copy-btn,.subtle-btn{border:0;border-radius:8px;background:#eaf2ff;color:var(--blue);font-size:11px;font-weight:800;padding:9px 11px;cursor:pointer}.copy-btn.copied{background:#e5f8f0;color:#07815e}.field-label{display:block;margin:12px 0 6px;font-size:11px;font-weight:800;color:#536984}.txn-input,.provider-select{width:100%;height:46px;border:1px solid #dfe7f1;border-radius:10px;background:#fff;padding:0 12px;font-size:15px;color:#26354b;outline:none}.txn-input:focus,.provider-select:focus{border-color:#7ca6df;box-shadow:0 0 0 3px #0057d012}.qr-wrap{display:flex;flex-direction:column;align-items:center;gap:9px;padding:13px;border:1px solid #e5ebf4;background:#fff;border-radius:11px}.qr-wrap[hidden]{display:none}.qr-image{max-width:220px;width:100%;aspect-ratio:1;object-fit:contain;cursor:zoom-in}.qr-actions{display:flex;gap:8px}.summary-merchant{font-weight:800;color:#435b7b;font-size:12px}.live-status{display:flex;gap:10px;align-items:flex-start;margin-top:13px;padding:11px;border-radius:10px;background:#f2f6fc;border:1px solid #e5edf7}.live-status.paid{background:#effaf5;border-color:#d4f0e3}.live-indicator{width:9px;height:9px;border-radius:50%;background:#d6a13f;flex:0 0 auto;margin-top:4px}.live-status.paid .live-indicator{background:var(--green)}.live-copy{display:flex;flex-direction:column;gap:3px}.live-copy strong{font-size:12px}.live-copy span{font-size:11px;line-height:1.45;color:#71819a}.footer{margin-top:17px;text-align:center;font-size:10px;color:#94a2b5;line-height:1.5}
-.detail-card{border:1px solid #e6edf6;border-radius:13px;background:#fff;overflow:hidden}.detail-heading{padding:13px 15px;text-align:center;background:#eaf2ff;color:var(--blue);font-weight:850;font-size:13px}.detail-list{padding:5px 15px 12px}.detail-row{display:flex;justify-content:space-between;gap:14px;padding:11px 0;border-bottom:1px solid #edf1f6;font-size:12px}.detail-row:last-child{border-bottom:0}.detail-row span{color:#74869f}.detail-row strong{text-align:right;max-width:62%;overflow-wrap:anywhere;color:#354a67}.detail-row.total strong{color:var(--blue);font-size:15px}.detail-row.status strong{color:var(--blue)}.support-heading{font-weight:850;font-size:15px;margin:2px 0 13px;color:#263a57}.support-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.support-item{display:flex;align-items:center;gap:11px;padding:14px;border:1px solid #e7edf5;border-radius:12px;text-decoration:none;background:#fff;min-width:0}.support-icon{width:34px;height:34px;border-radius:9px;background:#eef4fc;color:#5276a8;display:grid;place-items:center;flex:0 0 auto;font-weight:900}.support-text{display:flex;flex-direction:column;gap:3px;min-width:0}.support-text small{color:#8998ad;font-size:10px}.support-text strong{font-size:11px;color:#334760;overflow-wrap:anywhere}.support-empty{padding:15px;border:1px dashed #dce5f0;border-radius:11px;color:#71839c;font-size:12px;line-height:1.6}.terminal-view{padding:25px 20px;text-align:center}.terminal-mark{width:56px;height:56px;border-radius:50%;display:grid;place-items:center;margin:0 auto 13px;background:#e9f8f1;color:#08966d;font-size:25px;font-weight:900}.terminal-mark.error{background:#fff0f1;color:#c44759}.terminal-title{font-size:19px;font-weight:900;margin:0 0 7px}.terminal-message{font-size:12px;color:#6f8097;line-height:1.6;margin:0 auto;max-width:440px}.terminal-actions{margin-top:17px;display:flex;justify-content:center;gap:9px;flex-wrap:wrap}.terminal-actions a,.terminal-actions button{border:1px solid #dce6f2;background:#fff;color:#48617f;padding:10px 15px;border-radius:9px;text-decoration:none;font-size:12px;font-weight:800;cursor:pointer}
-.pay-dock{position:fixed;z-index:20;left:0;right:0;bottom:0;padding:10px 12px calc(10px + env(safe-area-inset-bottom,0px));background:rgba(255,255,255,.92);backdrop-filter:blur(13px);border-top:1px solid #e4ebf5}.pay-button{width:100%;max-width:626px;min-height:50px;display:block;margin:0 auto;border:0;border-radius:11px;background:var(--blue);color:#fff;font-weight:850;font-size:15px;box-shadow:0 7px 18px #0057d02b;cursor:pointer}.pay-button:disabled{background:#a7b9d2;box-shadow:none;cursor:not-allowed}.modal{position:fixed;inset:0;z-index:40;background:#12233b80;display:none;align-items:center;justify-content:center;padding:18px}.modal.show{display:flex}.modal-card{width:100%;max-width:390px;background:#fff;border-radius:17px;padding:23px;box-shadow:0 20px 60px #0c1d3740}.modal-card h2{margin:0 0 8px;font-size:19px}.modal-card p{margin:0;color:#71819a;font-size:12px;line-height:1.6}.modal-actions{display:flex;gap:9px;justify-content:flex-end;flex-wrap:wrap;margin-top:18px}.primary-modal,.secondary-modal{border:0;border-radius:9px;padding:11px 14px;font-weight:800;font-size:12px;cursor:pointer}.primary-modal{background:var(--blue);color:#fff}.secondary-modal{background:#edf2f8;color:#405675}.success-mark{width:48px;height:48px;border-radius:50%;display:grid;place-items:center;background:#e4f8ef;color:#07956c;font-size:25px;margin-bottom:13px}.qr-modal-card{max-width:480px;text-align:center}.qr-modal-card img{max-width:100%;max-height:65vh;object-fit:contain}
-@media(min-width:700px){body{padding-top:34px;padding-bottom:34px}#checkout-root{border-radius:18px}.content{padding:22px 25px 24px}.pay-dock{position:static;background:transparent;backdrop-filter:none;border-top:1px solid #edf1f7;padding:14px 19px 18px}.pay-button{max-width:none}}
-@media(max-width:430px){body{padding-left:0;padding-right:0;padding-top:0}#checkout-root{border-left:0;border-right:0;border-radius:0;min-height:100vh;box-shadow:none}.brand-area{padding-top:18px}.merchant-title{font-size:18px}.content{padding:16px 13px 20px}.method-grid{gap:8px}.method-card{padding:10px;gap:8px}.method-logo{width:40px;height:38px}.support-grid{grid-template-columns:1fr}.detail-row{font-size:11px}}
-@media(prefers-reduced-motion:reduce){*{scroll-behavior:auto!important;transition:none!important;animation:none!important}}
+:root{color-scheme:light;--ink:#172033;--muted:#69758b;--line:#e5e9f1;--soft:#f5f7fb;--paper:#fff;--primary:#5a54e8;--primary-soft:#f0efff;--success:#0d9b70;--danger:#d9435c;--shadow:0 18px 55px rgba(27,39,72,.09)}
+*{box-sizing:border-box}html{min-height:100%;background:var(--soft)}body{margin:0;min-height:100vh;min-height:100dvh;background:radial-gradient(circle at 10% 0,#eeefff 0,transparent 35%),var(--soft);font-family:Inter,system-ui,-apple-system,"Segoe UI",Arial,sans-serif;color:var(--ink);padding:24px 16px calc(28px + env(safe-area-inset-bottom,0px))}
+button,input{font:inherit}button{touch-action:manipulation}#checkout-root{width:100%;max-width:1040px;margin:0 auto}.checkout-header{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 auto 18px;max-width:1040px}.brand-lockup{display:flex;align-items:center;gap:12px;min-width:0}.merchant-logo{width:46px;height:46px;border:1px solid var(--line);border-radius:14px;object-fit:contain;background:#fff;padding:5px;flex:0 0 auto}.merchant-mark{width:46px;height:46px;border-radius:14px;background:linear-gradient(135deg,#625cf3,#3f3ab7);display:grid;place-items:center;color:#fff;font-size:15px;font-weight:900;letter-spacing:-1px;box-shadow:0 7px 17px #5851dd30;flex:0 0 auto}.merchant-title{font-size:16px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}.secure-label{display:flex;align-items:center;gap:7px;color:#607086;font-size:11px;font-weight:750;letter-spacing:.08em;white-space:nowrap}.secure-dot{width:8px;height:8px;border-radius:50%;background:#18b881;box-shadow:0 0 0 4px #18b8811c}
+.checkout-layout{display:grid;grid-template-columns:minmax(0,1.45fr) minmax(285px,.85fr);gap:18px;align-items:start}.checkout-card{background:var(--paper);border:1px solid #e9edf4;border-radius:22px;box-shadow:var(--shadow);min-width:0;overflow:hidden}.main-card{padding:25px}.summary-card{padding:22px;position:sticky;top:16px}.card-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;margin-bottom:17px}.eyebrow{color:#858da0;font-size:10px;font-weight:850;letter-spacing:.12em;text-transform:uppercase}.heading-title{font-size:21px;font-weight:850;letter-spacing:-.035em;margin:5px 0 0}.cancel-btn{border:1px solid var(--line);background:#fff;color:#788196;width:36px;height:36px;border-radius:11px;font-size:21px;cursor:pointer;display:grid;place-items:center}.amount-box{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:17px 18px;margin:0 0 22px;border-radius:16px;background:linear-gradient(115deg,#f4f2ff,#faf9ff);border:1px solid #e8e5ff}.amount-caption{font-size:10px;color:#777c9e;font-weight:800;letter-spacing:.09em;text-transform:uppercase}.amount-value{font-size:27px;font-weight:900;letter-spacing:-.04em;color:#3935a9;white-space:nowrap}.step-title{display:flex;align-items:center;gap:9px;font-size:13px;font-weight:850;margin:19px 0 11px}.step-number{width:23px;height:23px;display:grid;place-items:center;border-radius:8px;background:#eeeefe;color:#514bd6;font-size:11px;font-weight:900}.method-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.method-card{display:flex;align-items:center;gap:11px;padding:12px 13px;text-align:left;border:1.5px solid var(--line);background:#fff;border-radius:15px;min-height:76px;cursor:pointer;transition:border-color .18s,box-shadow .18s,transform .18s,background .18s;position:relative;min-width:0}.method-card:hover{border-color:#b9b7f3;transform:translateY(-1px);box-shadow:0 7px 18px rgba(58,53,160,.07)}.method-card.selected{border-color:var(--primary);background:#f8f7ff;box-shadow:0 0 0 3px #5a54e814}.method-logo{width:48px;height:42px;display:grid;place-items:center;border-radius:11px;color:#fff;font-size:13px;font-weight:900;letter-spacing:-.6px;flex:0 0 auto;box-shadow:inset 0 1px 0 #ffffff40}.method-logo.bkash{background:#e2136e}.method-logo.nagad{background:linear-gradient(135deg,#f47a20,#e84828);font-family:system-ui;font-size:17px}.method-logo.rocket{background:#5b2b83;font-size:10px;letter-spacing:.4px}.method-logo.qr{background:#263c5d;font-size:18px}.method-text{display:flex;flex-direction:column;gap:3px;min-width:0}.method-text strong{font-size:13px;font-weight:850}.method-text small{font-size:10px;color:var(--muted);line-height:1.35}.method-check{margin-left:auto;flex:0 0 auto;width:20px;height:20px;border-radius:50%;border:1.5px solid #d8dce7;color:transparent;display:grid;place-items:center;font-size:12px;font-weight:900}.method-card.selected .method-check{background:var(--primary);border-color:var(--primary);color:#fff;animation:checkPop .2s ease-out}@keyframes checkPop{from{transform:scale(.6)}to{transform:scale(1)}}
+.account-area{margin-top:19px;animation:fadeUp .22s ease-out}.account-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}.account-choice{border:1.5px solid var(--line);background:#fff;border-radius:14px;padding:13px;text-align:left;cursor:pointer;transition:all .18s;min-width:0}.account-choice:hover{border-color:#b8b5f3}.account-choice.selected{border-color:var(--primary);background:#f8f7ff;box-shadow:0 0 0 3px #5a54e811}.account-choice .type{display:block;color:#69758b;font-size:10px;font-weight:800;text-transform:uppercase;letter-spacing:.08em}.account-choice strong{display:block;margin-top:5px;font-size:14px}.account-choice small{display:block;margin-top:5px;color:#858da0;font-size:10px}.selected-panel{margin-top:16px;padding:17px;border:1px solid #e5e7f7;border-radius:17px;background:linear-gradient(140deg,#fbfbff,#f6f7fc);animation:fadeUp .2s ease-out}.selected-panel[hidden],.account-area[hidden]{display:none}.selected-heading{font-size:14px;font-weight:850;margin:0 0 6px}.instructions{font-size:11px;color:#65718a;line-height:1.55;margin:0 0 13px}.number-row{display:flex;align-items:center;gap:9px;padding:11px 12px;border:1px dashed #c9c9ef;border-radius:12px;background:#fff;margin:12px 0}.number-value{font-size:19px;letter-spacing:.02em;font-weight:900;flex:1;overflow-wrap:anywhere}.copy-btn{border:0;border-radius:9px;background:#efedff;color:#4c46c9;padding:9px 12px;font-size:11px;font-weight:850;cursor:pointer;min-width:76px}.copy-btn.copied{background:#e3f8ef;color:#0b8f65}.qr-wrap{display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px;border-radius:14px;background:#fff;border:1px solid var(--line);margin:12px 0}.qr-image{max-width:240px;width:100%;max-height:240px;object-fit:contain;cursor:zoom-in;border:1px solid #eff1f5;border-radius:10px;background:#fff}.qr-actions{display:flex;gap:8px;flex-wrap:wrap;justify-content:center}.subtle-btn{border:1px solid var(--line);background:#fff;color:#4d5870;border-radius:9px;padding:8px 11px;font-size:11px;font-weight:750;cursor:pointer}.provider-select{width:100%;border:1px solid var(--line);border-radius:10px;background:#fff;padding:11px 12px;color:var(--ink);font-size:13px}.field-label{display:block;font-size:11px;color:#46516a;font-weight:800;margin:13px 0 6px}.txn-input{width:100%;padding:13px 14px;border-radius:12px;border:1px solid #dfe3ed;background:#fff;color:var(--ink);outline:none;font-size:15px;letter-spacing:.03em}.txn-input:focus{border-color:var(--primary);box-shadow:0 0 0 3px #5a54e815}.verify-btn{width:100%;border:0;border-radius:13px;padding:15px 18px;background:linear-gradient(110deg,#625cf0,#4944d0);color:#fff;font-size:14px;font-weight:850;cursor:pointer;margin-top:16px;box-shadow:0 9px 20px #514bd62b;transition:transform .15s,opacity .15s}.verify-btn:not(:disabled):active{transform:scale(.99)}.verify-btn:disabled{opacity:.55;cursor:not-allowed;box-shadow:none}.live-status{display:flex;align-items:flex-start;gap:10px;border:1px solid var(--line);background:#fafbfe;border-radius:13px;padding:12px 13px;margin-top:14px}.live-indicator{width:9px;height:9px;border-radius:50%;background:#99a3b5;flex:0 0 auto;margin-top:4px}.live-status.checking .live-indicator{background:#f1a53a;box-shadow:0 0 0 4px #f1a53a20;animation:pulse 1.2s infinite}.live-status.paid{border-color:#bcebd9;background:#f1fbf7}.live-status.paid .live-indicator{background:#16a778;box-shadow:0 0 0 4px #16a77820}.live-status.error{border-color:#f4d1d7;background:#fff7f8}.live-copy strong{display:block;font-size:11px}.live-copy span{display:block;font-size:10px;color:var(--muted);line-height:1.45;margin-top:3px}.summary-title{font-size:16px;font-weight:850;margin:0 0 16px}.summary-merchant{font-size:12px;font-weight:800;overflow-wrap:anywhere}.summary-description{font-size:10px;color:var(--muted);line-height:1.5;margin-top:5px}.summary-divider{height:1px;background:var(--line);margin:17px 0}.summary-row{display:flex;justify-content:space-between;align-items:flex-start;gap:12px;padding:8px 0;font-size:11px}.summary-row span{color:var(--muted)}.summary-row strong{text-align:right;max-width:65%;overflow-wrap:anywhere;font-size:11px}.summary-row.amount strong{font-size:17px;color:#3935a9}.summary-status{display:inline-flex;align-items:center;gap:6px;padding:5px 9px;border-radius:20px;background:#fff7e9;color:#a16615;font-size:9px;font-weight:900;letter-spacing:.04em}.summary-status.paid{background:#e8f8f1;color:#0b8d65}.summary-footer{font-size:10px;color:#858da0;line-height:1.55;margin-top:17px}.notice{border-radius:11px;padding:10px 12px;font-size:11px;line-height:1.5;margin:12px 0;border:1px solid #dce8fa;background:#f4f8ff;color:#315e97}.notice.error{border-color:#f2cdd3;background:#fff6f7;color:#b52c43}.notice.success{border-color:#bfe9d9;background:#f1fbf7;color:#087c59}.notice[hidden]{display:none}.modal{position:fixed;inset:0;z-index:100;background:#111827b8;backdrop-filter:blur(5px);display:none;align-items:center;justify-content:center;padding:18px}.modal.show{display:flex}.modal-card{position:relative;width:min(100%,420px);border-radius:22px;background:#fff;box-shadow:0 22px 80px #0004;padding:26px;text-align:center;animation:modalIn .24s ease-out}.modal-card h2{font-size:21px;margin:14px 0 6px}.modal-card p{font-size:12px;line-height:1.55;color:var(--muted);margin:0}.success-mark{width:78px;height:78px;border-radius:50%;margin:0 auto;display:grid;place-items:center;background:#e4f8f0;color:#0a9b6c;box-shadow:0 0 0 9px #e4f8f055;animation:successPop .55s cubic-bezier(.2,1.5,.4,1)}.success-mark svg{width:39px;height:39px;stroke:currentColor;stroke-width:3;fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:60;stroke-dashoffset:60;animation:drawCheck .55s .2s ease forwards}@keyframes successPop{from{transform:scale(.3);opacity:.3}to{transform:scale(1);opacity:1}}@keyframes drawCheck{to{stroke-dashoffset:0}}@keyframes modalIn{from{transform:translateY(12px) scale(.98);opacity:0}to{transform:translateY(0) scale(1);opacity:1}}@keyframes fadeUp{from{opacity:0;transform:translateY(7px)}to{opacity:1;transform:translateY(0)}}@keyframes pulse{50%{opacity:.35;transform:scale(.8)}}.modal-actions{display:grid;grid-template-columns:1fr;gap:9px;margin-top:19px}.modal-actions button{border:0;border-radius:11px;padding:13px;font-size:12px;font-weight:850;cursor:pointer}.primary-modal{background:#514bdc;color:#fff}.secondary-modal{background:#f1f3f8;color:#4b566d}.qr-modal-card{max-width:560px;padding:20px}.qr-modal-card img{max-width:100%;max-height:72vh;object-fit:contain}.qr-modal-card .modal-actions{grid-template-columns:1fr 1fr}.footer{text-align:center;color:#969daf;font-size:9px;margin-top:17px}.admin-preview-banner{position:sticky;top:0;z-index:200;text-align:center;padding:10px 14px;background:#15243b;color:#fff;font:800 12px system-ui;letter-spacing:.02em;border-bottom:3px solid #e0a23a}
+@media(min-width:900px){.main-card{padding:30px}.summary-card{padding:25px}.checkout-header{margin-bottom:22px}}
+@media(max-width:760px){body{padding:13px 11px calc(20px + env(safe-area-inset-bottom,0px))}.checkout-header{margin-bottom:12px}.checkout-layout{grid-template-columns:1fr;gap:12px}.summary-card{position:static;order:2;padding:17px}.main-card{padding:18px}.heading-title{font-size:19px}.amount-value{font-size:24px}.footer{margin-top:12px}}
+@media(max-width:390px){.method-grid,.account-grid{grid-template-columns:1fr}.method-card{min-height:68px}.main-card{padding:15px}.merchant-title{font-size:14px}.secure-label{font-size:9px}.amount-box{padding:13px}.amount-value{font-size:22px}.card-heading{margin-bottom:13px}}
+@media(max-height:620px) and (min-width:761px){body{padding-top:12px;padding-bottom:12px}.summary-card{position:static}.checkout-layout{align-items:start}.main-card{padding:18px}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;scroll-behavior:auto!important;transition-duration:.01ms!important}}
 </style>
 </head>
 <body>
+<?php if ($isAdminPreview): ?><div class="admin-preview-banner">ADMIN LIVE PREVIEW · শুধু ডিজাইন দেখার জন্য · কোনো Payment/Verification হবে না</div><?php endif; ?>
 <div id="checkout-root">
-  <div class="topbar">
-    <?php if ($homeUrl !== ''): ?><a class="home-link" href="<?=h($homeUrl)?>" aria-label="Merchant home" rel="noopener noreferrer"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="m3 10 9-7 9 7"/><path d="M5 9.5V21h14V9.5M9 21v-7h6v7"/></svg></a><?php else: ?><span class="home-placeholder" aria-hidden="true"><svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="1.8"><path d="m3 10 9-7 9 7M5 9.5V21h14V9.5M9 21v-7h6v7"/></svg></span><?php endif; ?>
-    <button type="button" class="cancel-btn" id="openCancel" aria-label="Cancel payment" <?=($status!=='open')?'disabled':''?>>×</button>
-  </div>
-  <div class="brand-area">
-    <?php if ($logo !== ''): ?><img class="merchant-logo" src="<?=h($logo)?>" alt="<?=h($brand)?>" referrerpolicy="no-referrer"><?php else: ?><div class="merchant-mark">PAY</div><?php endif; ?>
-    <div class="brand-copy"><div class="merchant-title"><?=h($brand)?></div><div class="secure-note">Secure payment · BDT</div></div>
-  </div>
-  <nav class="top-tabs" aria-label="Checkout information tabs">
-    <button type="button" class="top-tab" data-tab="supportSection"><svg viewBox="0 0 24 24"><path d="M4 13v-2a8 8 0 0 1 16 0v2"/><path d="M4 13h2v6H5a2 2 0 0 1-2-2v-2a2 2 0 0 1 1-2Zm16 0h-2v6h1a2 2 0 0 0 2-2v-2a2 2 0 0 0-1-2ZM17 20h-5"/></svg><span>সহায়তা · Support</span></button>
-    <button type="button" class="top-tab" data-tab="transactionsSection"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 11v6m0-10h.01"/></svg><span>বিস্তারিত · Details</span></button>
-  </nav>
-  <div class="method-bar">মোবাইল ব্যাংকিং · Mobile Banking</div>
-  <section class="content tab-content" id="mobile_banking">
-    <div class="amount-card"><div><div class="amount-label">মোট পরিশোধযোগ্য · Total payable · BDT</div><div class="secure-note">সঠিক পরিমাণ পাঠান · Pay the exact amount</div></div><div class="amount-value">৳<?=h(money($amount))?></div></div>
-    <?php if ($initialNotice !== ''): ?><div class="notice <?=in_array($status,['expired','cancelled'],true)||$error!==''?'error':($status==='paid'?'success':'') ?>" id="pageNotice"><?=h($initialNotice)?></div><?php else: ?><div class="notice" id="pageNotice" hidden></div><?php endif; ?>
-    <div class="section-title"><span class="step-number">1</span><span>পেমেন্ট মাধ্যম নির্বাচন করুন · Choose payment method</span></div>
-    <div class="method-grid" id="methodGrid">
-      <?php foreach ($availableMethods as $method=>$unused): $meta=$providerMeta[$method]; ?>
-        <button type="button" class="method-card" data-method="<?=h($method)?>"><span class="method-logo <?=h($meta['class'])?>"><?=h($meta['logo'])?></span><span class="method-text"><strong><?=h($meta['name'])?></strong><small><?=h($meta['sub'])?></small></span><span class="method-check">✓</span></button>
-      <?php endforeach; ?>
+  <header class="checkout-header">
+    <div class="brand-lockup">
+      <?php if ($logo !== ''): ?><img class="merchant-logo" src="<?=h($logo)?>" alt="<?=h($brand)?>" referrerpolicy="no-referrer"><?php else: ?><div class="merchant-mark">PAY</div><?php endif; ?>
+      <div><div class="merchant-title"><?=h($brand)?></div><div class="eyebrow" style="margin-top:4px">নিরাপদ পেমেন্ট চেকআউট</div></div>
     </div>
-    <?php if (!$availableMethods): ?><div class="notice error">কোনো পেমেন্ট মাধ্যম চালু নেই। মার্চেন্টের সঙ্গে যোগাযোগ করুন।</div><?php endif; ?>
-    <div class="account-area" id="accountArea" hidden>
-      <div class="section-title"><span class="step-number">2</span><span>টাকা গ্রহণের অ্যাকাউন্ট নির্বাচন করুন · Select receiving account</span></div>
-      <div class="account-grid" id="accountGrid">
-        <?php foreach ($options as $option): if (!is_array($option)) continue; $method=(string)($option['method']??''); $isQr=$method==='bangla_qr'; $number=(string)($option['number']??''); $last4=$number!==''?substr(preg_replace('/\D/','',$number),-4):''; ?>
-          <button type="button" class="account-choice" data-method="<?=h($method)?>" data-account-id="<?=h((string)$option['id'])?>"><span class="type"><?=$isQr?'বাংলা QR · QR payment':(($option['account_type']??'')==='personal'?'পার্সোনাল · PERSONAL':'এজেন্ট · AGENT')?></span><strong><?=$isQr?'QR স্ক্যান করে পেমেন্ট করুন':'টাকা গ্রহণের অ্যাকাউন্ট'?></strong><small><?=$isQr?'স্ট্যাটিক মার্চেন্ট QR':($last4!==''?'শেষ ৪ ডিজিট •••• '.h($last4):'এই অ্যাকাউন্ট নির্বাচন করুন')?></small></button>
+    <div class="secure-label"><span class="secure-dot"></span><span>নিরাপদ চেকআউট</span></div>
+  </header>
+  <div class="checkout-layout">
+    <main class="checkout-card main-card">
+      <div class="card-heading"><div><div class="eyebrow">পেমেন্ট</div><h1 class="heading-title">পেমেন্টের মাধ্যম বেছে নিন</h1></div><button type="button" class="cancel-btn" id="openCancel" aria-label="পেমেন্ট বাতিল" <?= $isAdminPreview ? 'disabled title="Preview mode"' : '' ?>>×</button></div>
+      <div class="amount-box"><div><div class="amount-caption">মোট টাকা · BDT</div><div class="eyebrow" style="margin-top:5px">ঠিক এই পরিমাণই পাঠান</div></div><div class="amount-value">৳<?=h(money($amount))?></div></div>
+      <?php if ($initialNotice !== ''): ?><div class="notice <?=in_array($status,['expired','cancelled'],true)||$error!==''?'error':($status==='paid'?'success':'') ?>" id="pageNotice"><?=h($initialNotice)?></div><?php else: ?><div class="notice" id="pageNotice" hidden></div><?php endif; ?>
+      <div class="step-title"><span class="step-number">1</span> পেমেন্ট মাধ্যম নির্বাচন করুন</div>
+      <div class="method-grid" id="methodGrid">
+        <?php foreach ($availableMethods as $method=>$unused): $meta=$providerMeta[$method]; ?>
+          <button type="button" class="method-card" data-method="<?=h($method)?>">
+            <span class="method-logo <?=h($meta['class'])?>"><?=h($meta['logo'])?></span>
+            <span class="method-text"><strong><?=h($meta['name'])?></strong><small><?=h($meta['sub'])?></small></span>
+            <span class="method-check">✓</span>
+          </button>
         <?php endforeach; ?>
       </div>
-    </div>
-    <section class="selected-panel" id="selectedPanel" hidden>
-      <div class="section-title" style="margin:0 0 10px"><span class="step-number">3</span><span>পেমেন্ট সম্পন্ন করুন · Complete your payment</span></div>
-      <h2 class="selected-heading" id="selectedTitle">Selected account</h2>
-      <p class="instructions" id="paymentInstruction"><?=h((string)($snapshot['payment_note'] ?? 'এই পেজে দেখানো সঠিক পরিমাণ পাঠিয়ে TrxID লিখুন।'))?></p>
-      <div class="account-holder" id="accountHolderRow" hidden><span>অ্যাকাউন্টের নাম · Account name</span><strong id="accountHolderName"></strong></div>
-      <div class="number-row" id="recipientNumberRow" hidden><span class="number-value" id="recipientNumber"></span><button type="button" class="copy-btn" id="copyNumber">নম্বর কপি · Copy number</button></div>
-      <div class="amount-copy-row"><span>পরিশোধযোগ্য · Payable: <strong>৳<?=h(money($amount))?></strong></span><button type="button" class="copy-btn" id="copyAmount">পরিমাণ কপি · Copy amount</button></div>
-      <div class="qr-wrap" id="qrWrap" hidden><img id="qrImage" class="qr-image" alt="Merchant payment QR code" loading="eager"><div class="summary-merchant" id="qrMerchantName"></div><div class="qr-actions"><button type="button" class="subtle-btn" id="zoomQr">QR বড় করে দেখুন · Zoom QR</button><button type="button" class="subtle-btn" id="saveQr">ছবি সংরক্ষণ · Save image</button></div><label class="field-label" for="qrProvider" style="width:100%;text-align:left">কোন অ্যাপ দিয়ে পেমেন্ট করেছেন? · Which payment app?</label><select class="provider-select" id="qrProvider"><option value="">পেমেন্ট অ্যাপ নির্বাচন করুন</option><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="rocket">Rocket</option></select></div>
-      <p class="instructions" id="amountInstruction">Pay exactly ৳<?=h(money($amount))?> to the selected account.</p>
-      <label class="field-label" for="txnId">ট্রানজেকশন আইডি · Transaction ID (TrxID)</label><input class="txn-input" id="txnId" type="text" maxlength="100" placeholder="রসিদ থেকে TrxID লিখুন / Enter transaction ID" autocomplete="off" autocapitalize="characters" spellcheck="false">
-      <div class="live-status" id="liveStatus" aria-live="polite"><span class="live-indicator"></span><div class="live-copy"><strong id="liveTitle">পেমেন্টের তথ্যের অপেক্ষায়</strong><span id="liveMessage">পেমেন্ট মাধ্যম ও অ্যাকাউন্ট নির্বাচন করে TrxID লিখুন।</span></div></div>
-    </section>
-    <div class="footer">সার্ভারে যাচাই সম্পন্ন হলে তবেই পেমেন্ট সফল হবে। · Secure server-side verification; never share your PIN or OTP.</div>
-  </section>
-  <section class="content tab-content" id="supportSection" hidden>
-    <h2 class="support-heading">সহায়তা প্রয়োজন? · Need any help?</h2>
-    <div class="support-grid">
-      <?php if ($supportPhone !== ''): ?><a class="support-item" href="tel:<?=h($supportPhoneHref)?>"><span class="support-icon">☎</span><span class="support-text"><small>Call merchant support</small><strong><?=h($supportPhone)?></strong></span></a><?php endif; ?>
-      <?php if ($supportWhatsapp !== ''): ?><a class="support-item" href="https://wa.me/<?=h($supportWhatsapp)?>" target="_blank" rel="noopener noreferrer"><span class="support-icon">W</span><span class="support-text"><small>WhatsApp support</small><strong><?=h($supportWhatsapp)?></strong></span></a><?php endif; ?>
-      <?php if ($supportEmail !== ''): ?><a class="support-item" href="mailto:<?=h($supportEmail)?>"><span class="support-icon">@</span><span class="support-text"><small>Email merchant support</small><strong><?=h($supportEmail)?></strong></span></a><?php endif; ?>
-      <?php if ($homeUrl !== ''): ?><a class="support-item" href="<?=h($homeUrl)?>" rel="noopener noreferrer"><span class="support-icon">⌂</span><span class="support-text"><small>Merchant website</small><strong><?=h((string)(parse_url($homeUrl,PHP_URL_HOST) ?: $brand))?></strong></span></a><?php endif; ?>
-    </div>
-    <?php if ($supportPhone==='' && $supportWhatsapp==='' && $supportEmail==='' && $homeUrl===''): ?><div class="support-empty">মার্চেন্ট এখনো সহায়তার তথ্য যোগ করেননি। পেমেন্টের রসিদ সংরক্ষণ করুন এবং পেজে PAID না দেখানো পর্যন্ত অপেক্ষা করুন।</div><?php endif; ?>
-    <p class="footer">এই Checkout আপনার ফোন নম্বর, ইমেইল, WhatsApp বা ব্যাংকিং PIN/OTP চায় না।</p>
-  </section>
-  <section class="content tab-content" id="transactionsSection" hidden>
-    <div class="detail-card"><div class="detail-heading">লেনদেনের বিবরণ · Transaction Details</div><div class="detail-list">
-      <div class="detail-row"><span>পেমেন্ট গ্রহীতা · Invoice to</span><strong><?=h($brand)?></strong></div>
-      <div class="detail-row"><span>অর্ডার / ইনভয়েস আইডি · Order / Invoice ID</span><strong><?=h($orderId!==''?$orderId:'—')?></strong></div>
-      <?php if ($customerName!==''): ?><div class="detail-row"><span>গ্রাহক · Customer</span><strong><?=h($customerName)?></strong></div><?php endif; ?>
-      <?php if ($externalUserId!==''): ?><div class="detail-row"><span>ইউজার আইডি · User ID</span><strong><?=h($externalUserId)?></strong></div><?php endif; ?>
-      <div class="detail-row"><span>পরিমাণ · Amount</span><strong>৳<?=h(money($amount))?></strong></div>
-      <div class="detail-row total"><span>মোট পরিশোধযোগ্য · Total payable</span><strong>৳<?=h(money($amount))?></strong></div>
-      <div class="detail-row status"><span>পেমেন্ট অবস্থা · Payment status</span><strong id="detailStatus"><?=h(strtoupper($status))?></strong></div>
-      <div class="detail-row"><span>মেয়াদ শেষ · Expires</span><strong id="expiryText" data-expires="<?=h((string)$expiresAt)?>"><?=$expiresAt>0?h(date('d M Y, H:i',(int)$expiresAt)):'—'?></strong></div>
-      <div class="detail-row"><span>যাচাইকৃত TrxID · Verified TrxID</span><strong id="detailTxn"><?=h((string)($record['verified_txn_id'] ?? '—'))?></strong></div>
-    </div></div>
-    <p class="footer">এই পেজে PAID না দেখানো পর্যন্ত পেমেন্ট সম্পন্ন হয়েছে বলে ধরে নেবেন না।</p>
-  </section>
-  <section class="terminal-view" id="terminalState" <?=in_array($status,['paid','expired','cancelled'],true)?'':'hidden'?> aria-live="polite">
-    <div class="terminal-mark <?=in_array($status,['expired','cancelled'],true)?'error':''?>" id="terminalMark"><?=$status==='paid'?'✓':'!'?></div>
-    <h1 class="terminal-title" id="terminalTitle"><?=$status==='paid'?'Payment successful':($status==='expired'?'Payment link expired':'Payment cancelled')?></h1>
-    <p class="terminal-message" id="terminalMessage"><?=$status==='paid'?'The gateway has confirmed this transaction.':($status==='expired'?'This payment link has expired. Please create a new payment from the merchant website or bot.':'This payment session was cancelled.')?></p>
-    <div class="terminal-actions"><a id="terminalReturn" href="<?=h($returnLink)?>" <?=($status==='paid' && $returnLink!=='')?'':'hidden'?>>Continue to merchant</a><button type="button" id="terminalDetails">View payment details</button></div>
-  </section>
-  <div class="pay-dock" id="payDock" <?=($status==='open'||$status==='verifying')?'':'hidden'?>><button type="button" class="pay-button" id="verifyPayment" disabled>৳<?=h(money($amount))?> · পেমেন্ট যাচাই করুন</button></div>
+      <?php if (!$availableMethods): ?><div class="notice error">এই পেমেন্ট লিংকে কোনো মাধ্যম চালু নেই। মার্চেন্টের সঙ্গে যোগাযোগ করুন।</div><?php endif; ?>
+      <div class="account-area" id="accountArea" hidden>
+        <div class="step-title"><span class="step-number">2</span> অ্যাকাউন্টের ধরন নির্বাচন করুন</div>
+        <div class="account-grid" id="accountGrid">
+          <?php foreach ($options as $option): if (!is_array($option)) continue; $method=(string)($option['method']??''); $isQr=$method==='bangla_qr'; $number=(string)($option['number']??''); $last4=$number!==''?substr(preg_replace('/\D/','',$number),-4):''; ?>
+            <button type="button" class="account-choice" data-method="<?=h($method)?>" data-account-id="<?=h((string)$option['id'])?>">
+              <span class="type"><?=$isQr?'QR পেমেন্ট':h(ucfirst((string)($option['account_type']??'account')))?></span>
+              <strong><?=$isQr?'বাংলা QR স্ক্যান করুন':h((string)($option['account_type']??'') === 'personal' ? 'ব্যক্তিগত অ্যাকাউন্ট' : ((string)($option['account_type']??'') === 'agent' ? 'এজেন্ট অ্যাকাউন্ট' : 'অ্যাকাউন্ট'))?></strong>
+              <small><?=$isQr?'মার্চেন্টের QR কোড':($last4!==''?'শেষ চার সংখ্যা •••• '.h($last4):'এই রিসিভিং অ্যাকাউন্ট বেছে নিন')?></small>
+            </button>
+          <?php endforeach; ?>
+        </div>
+      </div>
+      <section class="selected-panel" id="selectedPanel" hidden>
+        <div class="step-title" style="margin:0 0 10px"><span class="step-number">3</span> পেমেন্ট সম্পন্ন করুন</div>
+        <h2 class="selected-heading" id="selectedTitle">নির্বাচিত অ্যাকাউন্ট</h2>
+        <p class="instructions" id="paymentInstruction"><?=h((string)($snapshot['payment_note'] ?? 'Send the exact amount shown above.'))?></p>
+        <div class="number-row" id="recipientNumberRow" hidden><span class="number-value" id="recipientNumber"></span><button type="button" class="copy-btn" id="copyNumber">নম্বর কপি</button></div>
+        <div class="qr-wrap" id="qrWrap" hidden>
+          <img id="qrImage" class="qr-image" alt="Merchant payment QR code" loading="eager">
+          <div class="summary-merchant" id="qrMerchantName"></div>
+          <div class="qr-actions"><button type="button" class="subtle-btn" id="zoomQr">QR বড় করে দেখুন</button><button type="button" class="subtle-btn" id="saveQr">ছবি সংরক্ষণ</button></div>
+          <label class="field-label" for="qrProvider" style="width:100%;text-align:left">কোন অ্যাপ দিয়ে QR স্ক্যান করেছেন?</label>
+          <select class="provider-select" id="qrProvider"><option value="">পেমেন্ট অ্যাপ নির্বাচন করুন</option><option value="bkash">bKash</option><option value="nagad">Nagad</option><option value="rocket">Rocket</option></select>
+        </div>
+        <p class="instructions" id="amountInstruction">Pay exactly ৳<?=h(money($amount))?> to the selected account.</p>
+        <label class="field-label" for="txnId">ট্রানজ্যাকশন আইডি (TrxID)</label>
+        <input class="txn-input" id="txnId" type="text" maxlength="100" placeholder="ট্রানজ্যাকশন আইডি লিখুন" autocomplete="off" autocapitalize="characters" spellcheck="false">
+        <button type="button" class="verify-btn" id="verifyPayment" <?=($isAdminPreview||$status!=='open'||!$options)?'disabled':''?>>পেমেন্ট করেছি · যাচাই করুন</button>
+        <div class="live-status" id="liveStatus" aria-live="polite"><span class="live-indicator"></span><div class="live-copy"><strong id="liveTitle">পেমেন্টের তথ্যের অপেক্ষায়</strong><span id="liveMessage">মাধ্যম ও অ্যাকাউন্ট নির্বাচন করে TrxID লিখুন।</span></div></div>
+      </section>
+      <?php if ($status==='paid'): ?><div class="live-status paid" style="margin-top:16px"><span class="live-indicator"></span><div class="live-copy"><strong>পেমেন্ট ইতিমধ্যে নিশ্চিত</strong><span>সার্ভারে এই পেমেন্ট Paid হিসেবে সংরক্ষিত হয়েছে।</span></div></div><?php endif; ?>
+      <div class="footer">প্রকৃত incoming transaction record মিললেই পেমেন্ট নিশ্চিত হয়।</div>
+    </main>
+    <aside class="checkout-card summary-card">
+      <h2 class="summary-title">অর্ডারের বিবরণ</h2>
+      <div class="summary-merchant"><?=h($brand)?></div>
+      <?php if ($description !== ''): ?><div class="summary-description"><?=h($description)?></div><?php endif; ?>
+      <div class="summary-divider"></div>
+      <div class="summary-row"><span>ইনভয়েস / অর্ডার আইডি</span><strong><?=h($orderId!==''?$orderId:'—')?></strong></div>
+      <?php if ($customerName!==''): ?><div class="summary-row"><span>গ্রাহক</span><strong><?=h($customerName)?></strong></div><?php endif; ?>
+      <?php if ($externalUserId!==''): ?><div class="summary-row"><span>ইউজার আইডি</span><strong><?=h($externalUserId)?></strong></div><?php endif; ?>
+      <div class="summary-row amount"><span>মোট</span><strong>৳<?=h(money($amount))?></strong></div>
+      <div class="summary-divider"></div>
+      <div class="summary-row"><span>পেমেন্ট রেফারেন্স</span><strong><code><?=h(substr((string)($record['session_hash_hint']??hash('sha256',$token)),0,12))?></code></strong></div>
+      <div class="summary-row"><span>পেমেন্টের অবস্থা</span><strong><span class="summary-status <?= $status==='paid'?'paid':'' ?>" id="summaryStatus"><?=h(strtoupper($status))?></span></strong></div>
+      <div class="summary-row"><span>মেয়াদ শেষ</span><strong id="expiryText" data-expires="<?=h((string)$expiresAt)?>"><?=$expiresAt>0?h(date('d M Y, H:i',(int)$expiresAt)):'—'?></strong></div>
+      <?php if (!empty($record['verified_txn_id'])): ?><div class="summary-row"><span>TxnID</span><strong><?=h((string)$record['verified_txn_id'])?></strong></div><?php endif; ?>
+      <div class="summary-footer">পেমেন্ট নিশ্চিত না হওয়া পর্যন্ত পেজ বন্ধ করবেন না। Gateway নিশ্চিত করার পরেই মার্চেন্ট ওয়েবসাইটে ফেরা যাবে <strong>PAID</strong>.</div>
+    </aside>
+  </div>
 </div>
-<div class="modal" id="cancelModal"><div class="modal-card"><h2>Cancel this payment?</h2><p>The payment session will be cancelled only if the gateway has not already marked it as paid.</p><div class="modal-actions"><button class="secondary-modal" type="button" id="keepPayment">Continue payment</button><button class="primary-modal" type="button" id="confirmCancel" style="background:#c83e56">Cancel session</button></div></div></div>
-<div class="modal" id="successModal" role="dialog" aria-modal="true" aria-labelledby="successTitle"><div class="modal-card"><div class="success-mark">✓</div><h2 id="successTitle">Payment successful</h2><p id="successMessage">The gateway has confirmed your payment.</p><div class="modal-actions"><button class="primary-modal" type="button" id="continueMerchant" <?= $returnLink===''?'hidden':'' ?>>Continue to merchant</button><button class="secondary-modal" type="button" id="closeSuccess" <?= $returnLink!==''?'hidden':'' ?>>Done</button></div></div></div>
-<div class="modal" id="qrModal" role="dialog" aria-modal="true" aria-label="Zoomed payment QR"><div class="modal-card qr-modal-card"><img id="qrZoomImage" alt="Zoomed merchant payment QR"><div class="modal-actions"><button type="button" class="secondary-modal" id="closeQr">Close</button><button type="button" class="primary-modal" id="saveQrLarge">Save QR image</button></div></div></div>
+<div class="modal" id="cancelModal"><div class="modal-card"><h2>এই পেমেন্ট বাতিল করবেন?</h2><p>Gateway পেমেন্ট Paid হিসেবে নিশ্চিত না করে থাকলেই শুধু এই সেশন বাতিল হবে।</p><div class="modal-actions"><button class="secondary-modal" type="button" id="keepPayment">পেমেন্ট চালিয়ে যান</button><button class="primary-modal" type="button" id="confirmCancel" style="background:#c83e56">সেশন বাতিল</button></div></div></div>
+<div class="modal" id="successModal" role="dialog" aria-modal="true" aria-labelledby="successTitle"><div class="modal-card"><div class="success-mark"><svg viewBox="0 0 48 48"><path d="M10 25l9 9L38 14"/></svg></div><h2 id="successTitle">পেমেন্ট সফল</h2><p id="successMessage">Gateway আপনার পেমেন্ট নিশ্চিত করেছে।</p><div class="modal-actions"><button class="primary-modal" type="button" id="continueMerchant" <?= $returnLink===''?'hidden':'' ?>>মার্চেন্টে ফিরে যান</button><button class="secondary-modal" type="button" id="closeSuccess" <?= $returnLink!==''?'hidden':'' ?>>সম্পন্ন</button></div></div></div>
+<div class="modal" id="qrModal" role="dialog" aria-modal="true" aria-label="বড় করে দেখা পেমেন্ট QR"><div class="modal-card qr-modal-card"><img id="qrZoomImage" alt="Zoomed merchant payment QR"><div class="modal-actions"><button type="button" class="secondary-modal" id="closeQr">বন্ধ করুন</button><button type="button" class="primary-modal" id="saveQrLarge">QR ছবি সংরক্ষণ</button></div></div></div>
 <script>
 (function(){
 'use strict';
 var sessionId=<?=json_encode($token,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
-var pollIntervalMs=<?=max(500,min(3000,(int)($snapshot['poll_interval_ms']??500)))?>;
-var verifyWaitSeconds=<?=max(0,min(60,(int)($snapshot['wait_seconds']??10)))?>;
 var options=<?=$optionsJson?>;
 var initialStatus=<?=json_encode($status,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
+var paymentPollIntervalMs=<?= (int)$paymentPollIntervalMs ?>;
+var verifyWaitSeconds=<?= (int)$verifyWaitSeconds ?>;
+var adminPreview=<?= $isAdminPreview ? 'true' : 'false' ?>;
 var returnLinkUrl=<?=json_encode($returnLink,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
 var cancelLink=<?=json_encode($cancelLink,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
 var methodGrid=document.getElementById('methodGrid'),accountArea=document.getElementById('accountArea'),selectedPanel=document.getElementById('selectedPanel');
 var accountButtons=[].slice.call(document.querySelectorAll('.account-choice'));
 var verifyButton=document.getElementById('verifyPayment'),notice=document.getElementById('pageNotice');
-var selectedMethod='',selected=null,pollTimer=null,pollCount=0,polling=false,statusOnlyRetry=false,verifyRequestInFlight=false,paidShown=false,expiresAt=Number((document.getElementById('expiryText')||{}).dataset&&document.getElementById('expiryText').dataset.expires||0);
+var selectedMethod='',selected=null,pollTimer=null,pollCount=0,polling=false,statusOnlyRetry=false,paidShown=false,expiresAt=Number((document.getElementById('expiryText')||{}).dataset&&document.getElementById('expiryText').dataset.expires||0);
 var optionMap={};options.forEach(function(o){optionMap[o.id]=o;});
 var paymentResourceUrl=window.location.pathname+window.location.search;
 var checkoutActionHeader='X-PB-Checkout-Action';
-function showNotice(message,kind){notice.hidden=false;notice.className='notice'+(kind?' '+kind:'');notice.textContent=message;}
-function setLive(title,message,kind){var el=document.getElementById('liveStatus');el.className='live-status'+(kind?' '+kind:'');document.getElementById('liveTitle').textContent=title;document.getElementById('liveMessage').textContent=message;}
-var tabButtons=[].slice.call(document.querySelectorAll('.top-tab'));
-function showTab(tabId){document.querySelectorAll('.tab-content').forEach(function(node){node.hidden=node.id!==tabId;});tabButtons.forEach(function(btn){btn.classList.toggle('active',btn.getAttribute('data-tab')===tabId);});}
-tabButtons.forEach(function(btn){btn.addEventListener('click',function(){showTab(btn.getAttribute('data-tab'));});});
-function showTerminal(status){var terminal=document.getElementById('terminalState');var paymentNav=document.querySelector('.method-bar');var paymentTab=document.querySelector('[data-tab="mobile_banking"]');var payDock=document.getElementById('payDock');var title=document.getElementById('terminalTitle');var message=document.getElementById('terminalMessage');var mark=document.getElementById('terminalMark');var returnButton=document.getElementById('terminalReturn');if(!terminal)return;terminal.hidden=false;if(paymentNav)paymentNav.hidden=true;if(payDock)payDock.hidden=true;if(paymentTab)paymentTab.hidden=true;mark.className='terminal-mark'+(status==='paid'?'':' error');mark.textContent=status==='paid'?'✓':'!';title.textContent=status==='paid'?'Payment successful':(status==='expired'?'Payment link expired':'Payment cancelled');message.textContent=status==='paid'?'The gateway has confirmed this transaction.':(status==='expired'?'This payment link has expired. Please create a new payment from the merchant website or bot.':'This payment session was cancelled.');if(returnButton){returnButton.hidden=!(status==='paid'&&!!returnLinkUrl);}}
-function showPaymentTab(){showTab('mobile_banking');}
-var terminalDetails=document.getElementById('terminalDetails');if(terminalDetails)terminalDetails.addEventListener('click',function(){showTab('transactionsSection');document.getElementById('terminalState').hidden=true;});
-function setSummaryStatus(value){var el=document.getElementById('summaryStatus');if(el){el.textContent=String(value||'UNKNOWN').toUpperCase();el.className='summary-status'+(value==='paid'?' paid':'');}var detail=document.getElementById('detailStatus');if(detail)detail.textContent=String(value||'UNKNOWN').toUpperCase();}
+function bnText(value){var map={
+'Copied to clipboard.':'কপি করা হয়েছে।','Copy was blocked. Select and copy the number manually.':'কপি করা যায়নি। নম্বরটি নিজে নির্বাচন করে কপি করুন।',
+'Choose your receiving account':'রিসিভিং অ্যাকাউন্ট নির্বাচন করুন','Select Personal or Agent. The selected account number will appear below.':'Personal অথবা Agent নির্বাচন করুন। নির্বাচিত নম্বর নিচে দেখা যাবে।',
+'No active account':'কোনো অ্যাকাউন্ট চালু নেই','This payment method has no configured receiving account. Choose another method.':'এই মাধ্যমে কোনো রিসিভিং অ্যাকাউন্ট সেট করা নেই। অন্য মাধ্যম বেছে নিন।',
+'Payment account selected':'পেমেন্ট অ্যাকাউন্ট নির্বাচন হয়েছে','Send the exact amount, then enter the transaction ID from your successful receipt.':'ঠিক পরিমাণ টাকা পাঠিয়ে সফল রসিদ থেকে TrxID লিখুন।',
+'Still waiting for payment confirmation':'পেমেন্ট নিশ্চিত হওয়ার অপেক্ষায়','The gateway has not returned a final status yet. Tap Check Status Again to safely check the server again.':'Gateway এখনো চূড়ান্ত অবস্থা দেয়নি। সার্ভারে আবার নিরাপদে পরীক্ষা করতে নিচের বাটনে চাপ দিন।',
+'Check Status Again':'অবস্থা আবার দেখুন','Checking Status…':'অবস্থা পরীক্ষা হচ্ছে…','Checking payment status':'পেমেন্টের অবস্থা পরীক্ষা হচ্ছে','Rechecking the saved server-side session. No second payment request will be created.':'সার্ভারে সংরক্ষিত একই পেমেন্ট সেশন পরীক্ষা হচ্ছে। নতুন পেমেন্ট তৈরি হবে না।',
+'Payment successful':'পেমেন্ট সফল','The gateway confirmed the amount and transaction ID.':'Gateway টাকার পরিমাণ ও TrxID নিশ্চিত করেছে।','Payment verified successfully.':'পেমেন্ট সফলভাবে যাচাই হয়েছে।',
+'Payment link expired':'পেমেন্ট লিংকের মেয়াদ শেষ','Payment cancelled':'পেমেন্ট বাতিল','This payment session is no longer available.':'এই পেমেন্ট সেশনটি আর ব্যবহার করা যাবে না।',
+'Verifying transaction':'লেনদেন যাচাই হচ্ছে','Matching the TxnID, provider, amount and incoming SMS record.':'TxnID, মাধ্যম, পরিমাণ ও আসল incoming SMS মিলিয়ে দেখা হচ্ছে।',
+'Connection interrupted':'সংযোগ বিচ্ছিন্ন হয়েছে','The gateway status service is temporarily unavailable. We will retry.':'Gateway status service সাময়িকভাবে পাওয়া যাচ্ছে না। আবার চেষ্টা করা হবে।',
+'Reconnecting':'পুনরায় সংযোগ করা হচ্ছে','Waiting for the gateway status service to respond.':'Gateway status service-এর উত্তরের অপেক্ষা করা হচ্ছে।',
+'Payment verified ✓':'পেমেন্ট যাচাই হয়েছে ✓','Payment Verified ✓':'পেমেন্ট যাচাই হয়েছে ✓',
+'Checking your transaction':'আপনার লেনদেন যাচাই হচ্ছে','Sending a secure verification request to the gateway.':'Gateway-তে নিরাপদ যাচাই অনুরোধ পাঠানো হচ্ছে।',
+'Verification interrupted':'যাচাই প্রক্রিয়া বাধাগ্রস্ত','The request did not receive a valid response. The payment has not been marked paid by this page.':'সঠিক উত্তর পাওয়া যায়নি। এই পেজ থেকে পেমেন্ট Paid করা হয়নি।',
+'Transaction not found yet. Check the TxnID and wait until the collector SMS has synced.':'এখনো TrxID পাওয়া যায়নি। TrxID পরীক্ষা করুন এবং Collector SMS Sync হওয়া পর্যন্ত অপেক্ষা করুন।',
+'This transaction ID has already been used for another successful payment.':'এই TrxID আগে অন্য সফল পেমেন্টে ব্যবহার হয়েছে।',
+'Admin Preview-এ পেমেন্ট যাচাই বন্ধ।':'Admin Preview-তে পেমেন্ট যাচাই বন্ধ রয়েছে।',
+'Please select payment method.':'পেমেন্টের মাধ্যম নির্বাচন করুন।','Select one of the enabled payment accounts.':'চালু থাকা পেমেন্ট অ্যাকাউন্টগুলোর একটি নির্বাচন করুন।','Select Personal or Agent.':'Personal অথবা Agent নির্বাচন করুন।','This payment method has no configured receiving account. Choose another method.':'এই মাধ্যমে কোনো রিসিভিং অ্যাকাউন্ট সেট করা নেই। অন্য মাধ্যম বেছে নিন।','Enter a valid transaction ID from your payment receipt.':'পেমেন্ট রসিদ থেকে সঠিক TrxID লিখুন।','Choose the app used to pay this QR.':'QR পেমেন্টে ব্যবহৃত অ্যাপ নির্বাচন করুন।','The gateway could not verify this transaction yet.':'Gateway এখনো এই লেনদেন যাচাই করতে পারেনি।','Network/server error. Check your connection and retry.':'নেটওয়ার্ক বা সার্ভার সমস্যা হয়েছে। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।','Could not cancel this payment.':'পেমেন্ট বাতিল করা যায়নি।','Network error while cancelling this payment.':'পেমেন্ট বাতিলের সময় নেটওয়ার্ক সমস্যা হয়েছে।','The selected payment account is unavailable.':'নির্বাচিত পেমেন্ট অ্যাকাউন্টটি পাওয়া যাচ্ছে না।','Payment account selected':'পেমেন্ট অ্যাকাউন্ট নির্বাচন হয়েছে','The gateway could not confirm this payment.':'Gateway এই পেমেন্ট নিশ্চিত করতে পারেনি।','Checking payment status':'পেমেন্টের অবস্থা পরীক্ষা হচ্ছে','Payment link expired':'পেমেন্ট লিংকের মেয়াদ শেষ','Payment cancelled':'পেমেন্ট বাতিল হয়েছে','Payment confirmed':'পেমেন্ট নিশ্চিত হয়েছে','Verification in progress':'যাচাই চলছে','Transaction not found yet':'লেনদেন এখনো পাওয়া যায়নি','Payment has been verified by the gateway.':'Gateway পেমেন্টটি যাচাই করেছে।','This payment was cancelled.':'এই পেমেন্ট বাতিল করা হয়েছে।','This payment link has expired.':'এই পেমেন্ট লিংকের মেয়াদ শেষ হয়েছে।',
+'Payment confirmed':'পেমেন্ট নিশ্চিত হয়েছে','Select a payment account first.':'প্রথমে পেমেন্ট অ্যাকাউন্ট নির্বাচন করুন।','Please select payment method.':'পেমেন্টের মাধ্যম নির্বাচন করুন।','The gateway did not confirm PAID yet. No merchant redirect was made. Rechecking the server status.':'Gateway এখনো PAID নিশ্চিত করেনি। মার্চেন্ট সাইটে পাঠানো হয়নি; সার্ভারে আবার পরীক্ষা হচ্ছে।','Could not confirm the paid state from the server. No merchant redirect was made. Rechecking the server status.':'সার্ভার থেকে Paid অবস্থা নিশ্চিত করা যায়নি। মার্চেন্ট সাইটে পাঠানো হয়নি; আবার পরীক্ষা হচ্ছে।','Checking final status':'চূড়ান্ত অবস্থা যাচাই হচ্ছে','Verifying final status':'চূড়ান্ত যাচাই চলছে','Payment confirmed':'পেমেন্ট নিশ্চিত হয়েছে','Payment method selected':'পেমেন্টের মাধ্যম নির্বাচন হয়েছে','Payment account selected':'পেমেন্ট অ্যাকাউন্ট নির্বাচন হয়েছে','Select the payment app used to scan the QR.':'QR স্ক্যান করতে ব্যবহৃত পেমেন্ট অ্যাপ নির্বাচন করুন।','The gateway could not verify this transaction yet.':'Gateway এখনো এই লেনদেন যাচাই করতে পারেনি।',
+'Checking paid status':'Paid অবস্থা যাচাই হচ্ছে','Checking status':'পেমেন্টের অবস্থা পরীক্ষা হচ্ছে','Payment confirmed':'পেমেন্ট নিশ্চিত হয়েছে','The gateway confirmed the amount and transaction ID.':'Gateway টাকার পরিমাণ ও TrxID নিশ্চিত করেছে।','Could not confirm the paid state from the server. No merchant redirect was made. Rechecking the server status.':'সার্ভার থেকে Paid অবস্থা নিশ্চিত করা যায়নি। মার্চেন্ট সাইটে পাঠানো হয়নি; আবার পরীক্ষা হচ্ছে।','The gateway did not confirm PAID yet. No merchant redirect was made. Rechecking the server status.':'Gateway এখনো PAID নিশ্চিত করেনি। মার্চেন্ট সাইটে পাঠানো হয়নি; আবার পরীক্ষা হচ্ছে।','Transaction matched. Waiting for the session record to confirm PAID.':'লেনদেন মিলে গেছে। সেশনটি PAID হিসেবে নিশ্চিত হওয়ার অপেক্ষা করা হচ্ছে।','Could not re-check server status yet. Use মার্চেন্টে ফিরে যান to retry; the page will not redirect until PAID is confirmed.':'সার্ভারের অবস্থা আবার পরীক্ষা করা যায়নি। PAID নিশ্চিত না হওয়া পর্যন্ত পেজ মার্চেন্ট সাইটে ফেরত পাঠাবে না।','Could not confirm the paid state from the server. No merchant redirect was made. Rechecking the server status.':'সার্ভার থেকে Paid অবস্থা নিশ্চিত করা যায়নি। মার্চেন্ট সাইটে পাঠানো হয়নি; আবার পরীক্ষা হচ্ছে।','The status endpoint is rate-limiting repeated checks. Retrying shortly.':'বারবার status check হওয়ায় সাময়িক সীমা প্রয়োগ হয়েছে। কিছুক্ষণ পর আবার চেষ্টা করা হবে।','Could not cancel this payment.':'এই পেমেন্ট বাতিল করা যায়নি।','This payment session has been cancelled.':'এই পেমেন্ট সেশন বাতিল করা হয়েছে।','The gateway marked this session as cancelled.':'Gateway এই সেশন বাতিল হিসেবে চিহ্নিত করেছে।','QR image saved.':'QR ছবি সংরক্ষণ করা হয়েছে।','The QR host blocked direct download. The image was opened in a new tab; use your browser ছবি সংরক্ষণ option.':'QR সাইট সরাসরি ডাউনলোড বন্ধ করেছে। ছবিটি নতুন ট্যাবে খোলা হয়েছে; ব্রাউজার থেকে সংরক্ষণ করুন।','Order ':'অর্ডার ',' has been confirmed.':' নিশ্চিত হয়েছে।','Transaction ID: ':'ট্রানজ্যাকশন আইডি: ','Payment successful':'পেমেন্ট সফল','Payment cancelled':'পেমেন্ট বাতিল হয়েছে','Payment link expired':'পেমেন্ট লিংকের মেয়াদ শেষ','Payment has been verified by the gateway.':'Gateway পেমেন্টটি যাচাই করেছে।'
+};return Object.prototype.hasOwnProperty.call(map,value)?map[value]:value;}
+function showNotice(message,kind){notice.hidden=false;notice.className='notice'+(kind?' '+kind:'');notice.textContent=bnText(message);}
+function setLive(title,message,kind){var el=document.getElementById('liveStatus');el.className='live-status'+(kind?' '+kind:'');document.getElementById('liveTitle').textContent=bnText(title);document.getElementById('liveMessage').textContent=bnText(message);}
+function setSummaryStatus(value){var el=document.getElementById('summaryStatus');if(el){el.textContent=({'open':'অপেক্ষমান','paid':'পরিশোধিত','expired':'মেয়াদ শেষ','cancelled':'বাতিল','verifying':'যাচাই হচ্ছে','processing':'প্রক্রিয়াধীন'}[String(value||'').toLowerCase()]||String(value||'UNKNOWN').toUpperCase());el.className='summary-status'+(value==='paid'?' paid':'');}var detail=document.getElementById('detailStatus');if(detail)detail.textContent=String(value||'UNKNOWN').toUpperCase();}
 function copyValue(value,button){var finish=function(){if(button){var old=button.textContent;button.textContent='Copied ✓';button.classList.add('copied');setTimeout(function(){button.textContent=old;button.classList.remove('copied');},1500);}showNotice('Copied to clipboard.','success');};
  if(navigator.clipboard&&navigator.clipboard.writeText){navigator.clipboard.writeText(value).then(finish).catch(function(){fallback();});}else fallback();
  function fallback(){var input=document.createElement('textarea');input.value=value;input.setAttribute('readonly','');input.style.position='fixed';input.style.opacity='0';document.body.appendChild(input);input.select();var ok=false;try{ok=document.execCommand('copy');}catch(e){}document.body.removeChild(input);if(ok)finish();else showNotice('Copy was blocked. Select and copy the number manually.','error');}}
-function updateVerifyButtonState(){if(!verifyButton||paidShown||verifyRequestInFlight)return;if(statusOnlyRetry){verifyButton.disabled=false;verifyButton.textContent='স্ট্যাটাস দেখুন · Check Status';return;}var txn=(document.getElementById('txnId').value||'').trim();var validTxn=/^[A-Z0-9_-]{4,100}$/i.test(txn);var qrReady=!selected||selected.method!=='bangla_qr'||!!document.getElementById('qrProvider').value;verifyButton.disabled=initialStatus!=='open'||!selected||!validTxn||!qrReady;verifyButton.textContent='৳<?=h(money($amount))?> · পেমেন্ট যাচাই করুন';}
-function selectMethod(method){if(verifyRequestInFlight||paidShown)return;selectedMethod=method;selected=null;statusOnlyRetry=false;selectedPanel.hidden=true;accountArea.hidden=false;document.getElementById('txnId').value='';document.getElementById('qrProvider').value='';verifyButton.disabled=true;verifyButton.textContent='৳<?=h(money($amount))?> · পেমেন্ট যাচাই করুন';accountButtons.forEach(function(btn){var visible=btn.getAttribute('data-method')===method;btn.hidden=!visible;btn.classList.remove('selected');});methodGrid.querySelectorAll('.method-card').forEach(function(btn){btn.classList.toggle('selected',btn.getAttribute('data-method')===method);});var first=accountButtons.find(function(btn){return btn.getAttribute('data-method')===method;});if(first){setLive('গ্রহণের অ্যাকাউন্ট নির্বাচন করুন','Personal বা Agent account নির্বাচন করুন। নির্বাচিত নম্বর নিচে দেখানো হবে।','');}else{accountArea.hidden=true;setLive('সক্রিয় অ্যাকাউন্ট নেই','এই পেমেন্ট মাধ্যমে কোনো গ্রহণের অ্যাকাউন্ট সেট করা নেই। অন্য মাধ্যম নির্বাচন করুন।','error');}}
-function selectAccount(accountId,button){if(verifyRequestInFlight||paidShown)return;var previousId=selected?selected.id:'';selected=optionMap[accountId]||null;if(!selected)return;if(previousId!==selected.id){document.getElementById('txnId').value='';statusOnlyRetry=false;}accountButtons.forEach(function(btn){btn.classList.toggle('selected',btn===button);});selectedPanel.hidden=false;
+function selectMethod(method){selectedMethod=method;selected=null;selectedPanel.hidden=true;accountArea.hidden=false;accountButtons.forEach(function(btn){var visible=btn.getAttribute('data-method')===method;btn.hidden=!visible;btn.classList.remove('selected');});methodGrid.querySelectorAll('.method-card').forEach(function(btn){btn.classList.toggle('selected',btn.getAttribute('data-method')===method);});var first=accountButtons.find(function(btn){return btn.getAttribute('data-method')===method;});if(first){setLive('রিসিভিং অ্যাকাউন্ট নির্বাচন করুন','Personal অথবা Agent নির্বাচন করুন। নির্বাচিত নম্বর নিচে দেখা যাবে।','');}else{accountArea.hidden=true;setLive('কোনো অ্যাকাউন্ট চালু নেই','এই মাধ্যমে কোনো রিসিভিং অ্যাকাউন্ট সেট করা নেই। অন্য মাধ্যম বেছে নিন।','error');}}
+function selectAccount(accountId,button){selected=optionMap[accountId]||null;if(!selected)return;accountButtons.forEach(function(btn){btn.classList.toggle('selected',btn===button);});selectedPanel.hidden=false;
  var isQr=selected.method==='bangla_qr';
- document.getElementById('selectedTitle').textContent=selected.method_name+' · '+(isQr?'Bangla QR':String(selected.account_type||'').toUpperCase());
- var holderRow=document.getElementById('accountHolderRow');holderRow.hidden=isQr||!selected.holder_name;document.getElementById('accountHolderName').textContent=selected.holder_name||'';
+ var accountTypeLabel=isQr?'বাংলা QR':(String(selected.account_type||'').toLowerCase()==='personal'?'ব্যক্তিগত':(String(selected.account_type||'').toLowerCase()==='agent'?'এজেন্ট':'অ্যাকাউন্ট'));document.getElementById('selectedTitle').textContent=selected.method_name+' · '+accountTypeLabel;
  document.getElementById('paymentInstruction').textContent=selected.instructions||<?=json_encode((string)($snapshot['payment_note']??'Send the exact amount shown above.'),JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>;
  var numberRow=document.getElementById('recipientNumberRow'),qrWrap=document.getElementById('qrWrap');numberRow.hidden=isQr;qrWrap.hidden=!isQr;
- if(isQr){var img=document.getElementById('qrImage');img.src=selected.qr_image_url;img.dataset.qrUrl=selected.qr_image_url;document.getElementById('qrMerchantName').textContent=selected.qr_merchant_name||'Confirm the merchant name in your payment app';document.getElementById('amountInstruction').textContent='Enter exactly ৳<?=h(money($amount))?> after scanning this merchant QR.';document.getElementById('qrProvider').value='';}
- else{document.getElementById('recipientNumber').textContent=selected.number||'';document.getElementById('amountInstruction').textContent='Send exactly ৳<?=h(money($amount))?> to this '+String(selected.account_type||'').toUpperCase()+' account.';}
- updateVerifyButtonState();
- document.getElementById('txnId').focus({preventScroll:true});setLive('পেমেন্ট অ্যাকাউন্ট নির্বাচন হয়েছে','সঠিক পরিমাণ পাঠিয়ে রসিদ থেকে TrxID লিখুন।','');
+ if(isQr){var img=document.getElementById('qrImage');img.src=selected.qr_image_url;img.dataset.qrUrl=selected.qr_image_url;document.getElementById('qrMerchantName').textContent=selected.qr_merchant_name||'পেমেন্ট অ্যাপে মার্চেন্টের নাম নিশ্চিত করুন';document.getElementById('amountInstruction').textContent='QR স্ক্যান করে ঠিক ৳<?=h(money($amount))?> পরিমাণ লিখুন।';document.getElementById('qrProvider').value='';}
+ else{document.getElementById('recipientNumber').textContent=selected.number||'';document.getElementById('amountInstruction').textContent='এই অ্যাকাউন্টে ঠিক ৳<?=h(money($amount))?> টাকা পাঠান।';}
+ document.getElementById('txnId').focus({preventScroll:true});setLive('পেমেন্ট অ্যাকাউন্ট নির্বাচন হয়েছে','ঠিক পরিমাণ টাকা পাঠিয়ে সফল রসিদ থেকে TrxID লিখুন।','');
 }
 if(methodGrid){methodGrid.addEventListener('click',function(event){var button=event.target.closest('[data-method]');if(button)selectMethod(button.getAttribute('data-method'));});}
 accountButtons.forEach(function(button){button.addEventListener('click',function(){selectAccount(button.getAttribute('data-account-id'),button);});});
-document.getElementById('txnId').addEventListener('input',updateVerifyButtonState);document.getElementById('qrProvider').addEventListener('change',updateVerifyButtonState);
 var copyButton=document.getElementById('copyNumber');if(copyButton)copyButton.addEventListener('click',function(){if(selected&&!selected.qr_image_url)copyValue(String(selected.number||''),copyButton);});
-var copyAmountButton=document.getElementById('copyAmount');if(copyAmountButton)copyAmountButton.addEventListener('click',function(){copyValue('<?=h(number_format($amount,2,'.',''))?>',copyAmountButton);});
 function statusRequest(){var headers={'Accept':'application/json'};headers[checkoutActionHeader]='status';return fetch(paymentResourceUrl,{method:'GET',cache:'no-store',headers:headers}).then(function(response){return response.json().then(function(data){return {http:response.status,data:data||{}};});});}
 function stopPolling(){polling=false;if(pollTimer){clearTimeout(pollTimer);pollTimer=null;}}
-function restoreVerifyButton(){if(paidShown)return;updateVerifyButtonState();if(!statusOnlyRetry)verifyButton.textContent='৳<?=h(money($amount))?> · আবার যাচাই করুন';}
-function pauseStatusPolling(){stopPolling();if(paidShown)return;if(verifyRequestInFlight){setLive('যাচাই অনুরোধ চলছে','সার্ভারের যাচাই অনুরোধটি শেষ হলে ফলাফল দেখানো হবে।','checking');return;}statusOnlyRetry=true;verifyButton.disabled=false;verifyButton.textContent='স্ট্যাটাস দেখুন · Check Status';setLive('এখনো নিশ্চিত হয়নি','পেমেন্টের চূড়ান্ত অবস্থা পাওয়া যায়নি। আবার চাপলে শুধু সার্ভারের status দেখা হবে; নতুন payment request যাবে না।','checking');}
-function confirmPaidAndReturn(){if(!returnLinkUrl)return;statusRequest().then(function(result){if(result.http===200&&result.data.status==='paid'){window.location.assign(returnLinkUrl);}else{setLive('Payment confirmed','Merchant return is paused until the server status is confirmed as PAID.','paid');}}).catch(function(){setLive('Payment confirmed','Could not re-check server status yet. Use Continue to merchant to retry; the page will not redirect until PAID is confirmed.','paid');});}
-function showPaid(data){if(paidShown)return;paidShown=true;statusOnlyRetry=false;stopPolling();verifyButton.disabled=true;setSummaryStatus('paid');var detailTxn=document.getElementById('detailTxn');if(detailTxn&&data&&data.txn_id)detailTxn.textContent=data.txn_id;showTerminal('paid');var msg='Order '+(data&&data.order_id?data.order_id:'')+' has been confirmed.';if(data&&data.txn_id)msg+=' Transaction ID: '+data.txn_id+'.';document.getElementById('successMessage').textContent=msg;document.getElementById('successModal').classList.add('show');if(returnLinkUrl){setTimeout(confirmPaidAndReturn,2400);}}
-function handleStatus(data){if(!data||!data.status)return false;setSummaryStatus(data.status);if(data.status==='paid'){showPaid(data);return true;}if(data.status==='expired'||data.status==='cancelled'){stopPolling();statusOnlyRetry=false;verifyButton.disabled=true;showTerminal(data.status);return true;}if(data.status==='verifying'||data.status==='processing'){setLive('Verifying transaction','Matching the TxnID, provider, amount and incoming SMS record.','checking');return false;}return false;}
-function startPolling(maxSeconds){stopPolling();polling=true;pollCount=0;var max=Math.max(1,Math.ceil((maxSeconds||60)/Math.max(500,pollIntervalMs)));var tick=function(){if(!polling)return;pollCount++;statusRequest().then(function(result){if(result.http===200){var done=handleStatus(result.data);if(done)stopPolling();}else if(result.http===429){setLive('স্ট্যাটাস দেখা হচ্ছে','সার্ভার সাময়িকভাবে অনুরোধ সীমিত করেছে; আবার চেষ্টা হবে।','checking');}else if(result.http>=500){setLive('সংযোগে সমস্যা','সার্ভার সাময়িকভাবে পাওয়া যাচ্ছে না; আবার চেষ্টা হবে।','checking');}}).catch(function(){setLive('পুনরায় সংযোগ হচ্ছে','সার্ভারের উত্তর অপেক্ষা করা হচ্ছে।','checking');}).finally(function(){if(!polling)return;if(pollCount>=max){pauseStatusPolling();return;}pollTimer=setTimeout(tick,Math.max(500,pollIntervalMs));});};tick();}
-
-function saveQr(url){if(!url)return;var filename='payment-qr-'+String(<?=json_encode($orderId,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>||'checkout').replace(/[^a-z0-9_-]/gi,'-')+'.png';fetch(url,{mode:'cors',credentials:'omit',cache:'no-store'}).then(function(response){if(!response.ok)throw new Error('QR download failed');return response.blob();}).then(function(blob){var objectUrl=URL.createObjectURL(blob);var a=document.createElement('a');a.href=objectUrl;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(objectUrl);},1500);showNotice('QR image saved.','success');}).catch(function(){window.open(url,'_blank','noopener');showNotice('The QR host blocked direct download. The image was opened in a new tab; use your browser Save image option.','error');});}
+function pauseStatusPolling(){stopPolling();if(paidShown)return;statusOnlyRetry=true;verifyButton.disabled=false;verifyButton.textContent='অবস্থা আবার দেখুন';setLive('Still waiting for payment confirmation','The gateway has not returned a final status yet. Tap Check Status Again to safely check the server again.','checking');}
+function confirmPaidAndReturn(){if(!returnLinkUrl)return;statusRequest().then(function(result){if(result.http===200&&result.data.status==='paid'){window.location.assign(returnLinkUrl);}else{setLive('Payment confirmed','Merchant return is paused until the server status is confirmed as PAID.','paid');}}).catch(function(){setLive('Payment confirmed','Could not re-check server status yet. Use মার্চেন্টে ফিরে যান to retry; the page will not redirect until PAID is confirmed.','paid');});}
+function showPaid(data){if(paidShown)return;paidShown=true;statusOnlyRetry=false;stopPolling();verifyButton.disabled=true;verifyButton.textContent='পেমেন্ট যাচাই হয়েছে ✓';setSummaryStatus('paid');setLive('পেমেন্ট সফল','The gateway confirmed the amount and transaction ID.','paid');showNotice('Payment verified successfully.','success');var msg='Order '+(data&&data.order_id?data.order_id:'')+' has been confirmed.';if(data&&data.txn_id)msg+=' Transaction ID: '+data.txn_id+'.';document.getElementById('successMessage').textContent=msg;document.getElementById('successModal').classList.add('show');if(returnLinkUrl){setTimeout(confirmPaidAndReturn,2400);}}
+function handleStatus(data){if(!data||!data.status)return false;setSummaryStatus(data.status);if(data.status==='paid'){showPaid(data);return true;}if(data.status==='expired'||data.status==='cancelled'){stopPolling();statusOnlyRetry=false;verifyButton.disabled=true;setLive(data.status==='expired'?'Payment link expired':'Payment cancelled','This payment session is no longer available.','error');return true;}if(data.status==='verifying'||data.status==='processing'){setLive('Verifying transaction','Matching the TxnID, provider, amount and incoming SMS record.','checking');return false;}return false;}
+function startPolling(maxSeconds){stopPolling();polling=true;statusOnlyRetry=false;pollCount=0;var interval=Math.max(1500,Math.min(5000,paymentPollIntervalMs||2000));var max=Math.max(1,Math.ceil((maxSeconds||60)*1000/interval));var tick=function(){if(!polling)return;pollCount++;statusRequest().then(function(result){if(result.http===200){var done=handleStatus(result.data);if(done)stopPolling();}else if(result.http===429){setLive('Checking status','The status endpoint is rate-limiting repeated checks. Retrying shortly.','checking');}else if(result.http>=500){setLive('Connection interrupted','The gateway status service is temporarily unavailable. We will retry.','checking');}}).catch(function(){setLive('Reconnecting','Waiting for the gateway status service to respond.','checking');}).finally(function(){if(!polling)return;if(pollCount>=max){pauseStatusPolling();return;}pollTimer=setTimeout(tick,interval);});};tick();}
+function saveQr(url){if(!url)return;var filename='payment-qr-'+String(<?=json_encode($orderId,JSON_HEX_TAG|JSON_HEX_APOS|JSON_HEX_AMP|JSON_HEX_QUOT)?>||'checkout').replace(/[^a-z0-9_-]/gi,'-')+'.png';fetch(url,{mode:'cors',credentials:'omit',cache:'no-store'}).then(function(response){if(!response.ok)throw new Error('QR download failed');return response.blob();}).then(function(blob){var objectUrl=URL.createObjectURL(blob);var a=document.createElement('a');a.href=objectUrl;a.download=filename;document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(objectUrl);},1500);showNotice('QR image saved.','success');}).catch(function(){window.open(url,'_blank','noopener');showNotice('The QR host blocked direct download. The image was opened in a new tab; use your browser ছবি সংরক্ষণ option.','error');});}
 var qrImage=document.getElementById('qrImage'),qrModal=document.getElementById('qrModal');
 function openQr(){if(!qrImage.src)return;document.getElementById('qrZoomImage').src=qrImage.src;qrModal.classList.add('show');}
 document.getElementById('zoomQr').addEventListener('click',openQr);qrImage.addEventListener('click',openQr);document.getElementById('closeQr').addEventListener('click',function(){qrModal.classList.remove('show');});
 document.getElementById('saveQr').addEventListener('click',function(){saveQr(qrImage.dataset.qrUrl||qrImage.src);});document.getElementById('saveQrLarge').addEventListener('click',function(){saveQr(qrImage.dataset.qrUrl||qrImage.src);});
 document.getElementById('openCancel').addEventListener('click',function(){document.getElementById('cancelModal').classList.add('show');});document.getElementById('keepPayment').addEventListener('click',function(){document.getElementById('cancelModal').classList.remove('show');});
-document.getElementById('confirmCancel').addEventListener('click',function(){var b=this;b.disabled=true;fetch(paymentResourceUrl,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-PB-Checkout-Action':'cancel'},body:JSON.stringify({})}).then(function(r){return r.json().then(function(d){return {http:r.status,data:d||{}};});}).then(function(r){document.getElementById('cancelModal').classList.remove('show');if(r.data.ok){setSummaryStatus('cancelled');verifyButton.disabled=true;showTerminal('cancelled');if(cancelLink)window.location.assign(cancelLink);}else{showNotice(r.data.message||'Could not cancel this payment.','error');} }).catch(function(){showNotice('Network error while cancelling this payment.','error');}).finally(function(){b.disabled=false;});});
-verifyButton.addEventListener('click',function(){
- if(paidShown||verifyRequestInFlight)return;
- if(statusOnlyRetry){statusOnlyRetry=false;verifyButton.disabled=true;verifyButton.textContent='স্ট্যাটাস দেখা হচ্ছে…';setLive('পেমেন্টের অবস্থা দেখা হচ্ছে','আগের একই session-এর server status পরীক্ষা হচ্ছে। নতুন payment request তৈরি হবে না।','checking');startPolling(90);return;}
- if(!selected){showNotice('প্রথমে একটি পেমেন্ট অ্যাকাউন্ট নির্বাচন করুন।','error');showPaymentTab();return;}
- var txn=(document.getElementById('txnId').value||'').trim().toUpperCase();
- if(!/^[A-Z0-9_-]{4,100}$/.test(txn)){showNotice('রসিদে থাকা সঠিক TrxID লিখুন (৪–১০০ অক্ষর)।','error');document.getElementById('txnId').focus();return;}
- var payload={account_id:selected.id,txn_id:txn};
- if(selected.method==='bangla_qr'){var provider=document.getElementById('qrProvider').value;if(!provider){showNotice('QR payment-এর provider নির্বাচন করুন।','error');return;}payload.qr_provider=provider;}
- verifyRequestInFlight=true;statusOnlyRetry=false;verifyButton.disabled=true;verifyButton.textContent='যাচাই হচ্ছে…';setLive('লেনদেন যাচাই হচ্ছে','নিরাপদভাবে সার্ভারে TrxID পাঠানো হচ্ছে।','checking');
- var pollSeconds=Math.min(120,Math.max(45,verifyWaitSeconds+45));startPolling(pollSeconds);
- fetch(paymentResourceUrl,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-PB-Checkout-Action':'verify'},body:JSON.stringify(payload)})
- .then(function(response){return response.json().then(function(data){return {http:response.status,data:data||{}};});})
- .then(function(result){
-   verifyRequestInFlight=false;if(paidShown)return;var data=result.data||{};
-   if(data.status===true&&data.result==='success'){
-     statusOnlyRetry=true;setLive('লেনদেন মিলে গেছে','সার্ভারের final PAID status নিশ্চিত করা হচ্ছে।','checking');startPolling(90);return;
-   }
-   if(['paid','expired','cancelled'].indexOf(String(data.result||''))>=0){handleStatus({status:data.result,txn_id:data.txn_id,order_id:data.order_id});return;}
-   if(['processing','verifying'].indexOf(String(data.result||''))>=0){statusOnlyRetry=true;setLive('যাচাই চলছে','লেনদেনের তথ্য পাওয়া গেছে। চূড়ান্ত status-এর জন্য অপেক্ষা করুন।','checking');startPolling(90);return;}
-   // A final validation error must restore a NEW verification attempt; never leave status-only mode latched.
-   statusOnlyRetry=false;stopPolling();restoreVerifyButton();
-   var msg=data.message||'এই TrxID এখনো যাচাই করা যায়নি।';
-   if(data.result==='not_found')msg='লেনদেন পাওয়া যায়নি। TrxID ঠিক আছে কি না দেখুন এবং SMS sync হওয়ার জন্য অপেক্ষা করুন।';
-   if(data.result==='duplicate')msg='এই TrxID অন্য একটি সফল payment-এ ব্যবহার হয়েছে।';
-   if(data.result==='mismatch')msg='Amount, provider বা account মিলছে না। পেমেন্টের রসিদ আবার যাচাই করুন।';
-   showNotice(msg,'error');setLive('যাচাই সম্পন্ন হয়নি',msg,'error');
- })
- .catch(function(){verifyRequestInFlight=false;statusOnlyRetry=false;stopPolling();restoreVerifyButton();showNotice('নেটওয়ার্ক বা সার্ভার সমস্যা। সংযোগ পরীক্ষা করে আবার চেষ্টা করুন।','error');setLive('যাচাই বিঘ্নিত','সার্ভারের বৈধ উত্তর পাওয়া যায়নি। এই পেজ payment-কে PAID দেখায়নি।','error');});
+document.getElementById('confirmCancel').addEventListener('click',function(){if(adminPreview)return;var b=this;b.disabled=true;fetch(paymentResourceUrl,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-PB-Checkout-Action':'cancel'},body:JSON.stringify({})}).then(function(r){return r.json().then(function(d){return {http:r.status,data:d||{}};});}).then(function(r){document.getElementById('cancelModal').classList.remove('show');if(r.data.ok){setSummaryStatus('cancelled');verifyButton.disabled=true;showNotice('This payment session has been cancelled.','error');setLive('Payment cancelled','The gateway marked this session as cancelled.','error');if(cancelLink)window.location.assign(cancelLink);}else{showNotice(r.data.message||'Could not cancel this payment.','error');} }).catch(function(){showNotice('Network error while cancelling this payment.','error');}).finally(function(){b.disabled=false;});});
+verifyButton.addEventListener('click',function(){if(adminPreview){showNotice('Admin Preview-এ পেমেন্ট যাচাই বন্ধ।','error');return;}if(paidShown)return;if(statusOnlyRetry){statusOnlyRetry=false;verifyButton.disabled=true;verifyButton.textContent='অবস্থা পরীক্ষা হচ্ছে…';setLive('Checking payment status','Rechecking the saved server-side session. No second payment request will be created.','checking');startPolling(90);return;}if(!selected){showNotice('Select a payment account first.','error');return;}var txn=(document.getElementById('txnId').value||'').trim().toUpperCase();if(!/^[A-Z0-9_-]{4,100}$/.test(txn)){showNotice('Enter a valid transaction ID from your payment receipt.','error');return;}var payload={account_id:selected.id,txn_id:txn};if(selected.method==='bangla_qr'){var provider=document.getElementById('qrProvider').value;if(!provider){showNotice('Choose the app used to pay this QR.','error');return;}payload.qr_provider=provider;}
+ verifyButton.disabled=true;setLive('Checking your transaction','Sending a secure verification request to the gateway.','checking');startPolling(Math.max(55,verifyWaitSeconds+35));
+ fetch(paymentResourceUrl,{method:'POST',headers:{'Content-Type':'application/json','Accept':'application/json','X-PB-Checkout-Action':'verify'},body:JSON.stringify(payload)}).then(function(response){return response.json().then(function(data){return {http:response.status,data:data||{}};});}).then(function(result){var data=result.data;if(data.status===true&&data.result==='success'){statusRequest().then(function(r){if(r.http===200&&r.data.status==='paid')showPaid(r.data);else{setLive('Verifying final status','Transaction matched. Waiting for the session record to confirm PAID.','checking');startPolling(Math.max(35,verifyWaitSeconds+20));}}).catch(function(){setLive('Verifying final status','Transaction matched. Waiting for the server to confirm PAID before returning.','checking');startPolling(Math.max(35,verifyWaitSeconds+20));});return;}
+ if(['paid','expired','cancelled','processing','verifying'].indexOf(String(data.result||''))>=0){setLive(data.result==='paid'?'পেমেন্ট সফল':'Verification in progress',data.message||'Checking the latest payment status.','checking');startPolling(Math.max(55,verifyWaitSeconds+35));return;}
+ var msg=data.message||'The gateway could not verify this transaction yet.';if(data.result==='not_found')msg='Transaction not found yet. Check the TxnID and wait until the collector SMS has synced.';if(data.result==='duplicate')msg='This transaction ID has already been used for another successful payment.';showNotice(msg,'error');setLive(data.result==='not_found'?'Transaction not found yet':'Verification not completed',msg,'error');stopPolling();verifyButton.disabled=false;
+ }).catch(function(){stopPolling();showNotice('Network/server error. Check your connection and retry.','error');setLive('Verification interrupted','The request did not receive a valid response. The payment has not been marked paid by this page.','error');verifyButton.disabled=false;});
 });
 document.getElementById('continueMerchant').addEventListener('click',confirmPaidAndReturn);document.getElementById('closeSuccess').addEventListener('click',function(){document.getElementById('successModal').classList.remove('show');});
 if(expiresAt>0){var expiryNode=document.getElementById('expiryText');function updateExpiry(){var left=expiresAt-Math.floor(Date.now()/1000);if(left<=0){expiryNode.textContent='Expired';if(initialStatus==='open'){setSummaryStatus('expired');verifyButton.disabled=true;}return;}var m=Math.floor(left/60),s=left%60;expiryNode.textContent=m+'m '+String(s).padStart(2,'0')+'s left';}updateExpiry();setInterval(updateExpiry,1000);}
-if(initialStatus==='paid'){verifyButton.disabled=true;showTerminal('paid');setLive('Checking paid status','Confirming the saved paid status before merchant return.','checking');statusRequest().then(function(r){if(r.http===200&&r.data.status==='paid')showPaid(r.data);else{setLive('Payment status needs confirmation','The gateway did not confirm PAID yet. No merchant redirect was made. Rechecking the server status.','error');startPolling(90);}}).catch(function(){setLive('Payment status needs confirmation','Could not confirm the paid state from the server. No merchant redirect was made. Rechecking the server status.','error');startPolling(90);});}
-else if(initialStatus==='verifying'){showPaymentTab();setLive('Verification in progress','We are checking the current server-side verification status.','checking');startPolling(90);}
-else if(initialStatus==='expired'||initialStatus==='cancelled'){verifyButton.disabled=true;showTerminal(initialStatus);}
-else {showPaymentTab();}
+if(initialStatus==='paid'){verifyButton.disabled=true;verifyButton.textContent='Payment Verified ✓';setLive('Checking paid status','Confirming the saved paid status before merchant return.','checking');statusRequest().then(function(r){if(r.http===200&&r.data.status==='paid')showPaid(r.data);else{setLive('পেমেন্টের অবস্থা needs confirmation','The gateway did not confirm PAID yet. No merchant redirect was made. Rechecking the server status.','error');startPolling(90);}}).catch(function(){setLive('পেমেন্টের অবস্থা needs confirmation','Could not confirm the paid state from the server. No merchant redirect was made. Rechecking the server status.','error');startPolling(90);});}
+else if(initialStatus==='verifying'){setLive('Verification in progress','We are checking the current server-side verification status.','checking');startPolling(90);}
+else if(initialStatus==='expired'||initialStatus==='cancelled'){verifyButton.disabled=true;}
 })();
 </script>
 </body></html>

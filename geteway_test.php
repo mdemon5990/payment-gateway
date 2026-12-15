@@ -27,9 +27,8 @@ $normalized = geteway_normalize_create_body([
     'metadata' => ['product' => 'Basic']
 ]);
 $assert($normalized['customer_name'] === 'Test Customer', 'full_name mapping');
-$assert($normalized['customer_email'] === '', 'customer email is intentionally discarded');
-$assert($normalized['customer_mobile'] === '', 'customer mobile is intentionally discarded');
-$assert(!isset($normalized['email_address']) && !isset($normalized['mobile_number']), 'legacy contact aliases are removed');
+$assert($normalized['customer_email'] === 'test@example.com', 'email mapping');
+$assert($normalized['customer_mobile'] === '+8801712345678', 'mobile mapping');
 $assert($normalized['user_id'] === '', 'user_id is never inferred from order_id');
 $withUser = geteway_normalize_create_body(['amount'=>100,'order_id'=>'ORDER-4','user_id'=>'USER-4']);
 $assert($withUser['user_id'] === 'USER-4', 'explicit merchant user_id is preserved');

@@ -113,24 +113,12 @@ Website backend login session/database থেকে `user_id`, invoice ID ও ve
 
 ## Android App
 
-Android app নিজের authenticated merchant backend-কে invoice/amount পাঠাবে। Merchant backend user ID নিজের session থেকে নির্ধারণ করে Gateway-তে Create Payment করবে। App শুধু response-এর `payment_url` খুলবে; APK-তে PBM secret রাখা যাবে না। Customer-কে Gateway-এর hosted Checkout page-এ পাঠাতে Android-এ default browser / system handler খুলুন:
-
-```java
-Intent openCheckout = new Intent(Intent.ACTION_VIEW, Uri.parse(paymentUrl));
-openCheckout.addCategory(Intent.CATEGORY_BROWSABLE);
-startActivity(openCheckout);
-```
-
-`paymentUrl` অবশ্যই merchant backend থেকে HTTPS response-এ পাওয়া exact `payment_url` হবে। APK-তে static payment URL, receiving number, PBM key বা Firebase credential hardcode করবেন না। Browser-এ Gateway-এর নিজের Checkout template খুলবে; merchant app-এর ভেতরে দ্বিতীয় কোনো payment form বানাতে হবে না।
-
-## একই hosted page সব জায়গায় ব্যবহার
-
-Website, WordPress, SMM panel, Telegram bot, Android app বা অন্য যেকোনো client-এর জন্য আলাদা checkout HTML বানাবেন না। প্রতিবার merchant backend-এ authenticated order তৈরি করে `POST /api/geteway/create-payment` call করুন; response-এর unique `payment_url` customer-কে দিন। Website-এ `303 Location: payment_url`, Telegram-এ inline keyboard-এর URL button, Android-এ `Intent.ACTION_VIEW` ব্যবহার করুন। এই URL-এ যে page খুলবে সেটি Admin-এ selected Checkout Page-এর brand, logo, support contact, bKash/Nagad/Rocket receiver, Personal/Agent number, holder name, payment instructions এবং enabled QR option snapshot থেকে render হবে।
-
-Admin-এ number/branding বদলালে নতুন payment session-এ নতুন তথ্য যাবে। আগে তৈরি করা payment URL-এ session snapshot অপরিবর্তিত থাকবে—এতে customer payment করার মাঝপথে receiving number বদলে যায় না। পুরোনো ভুল নম্বরের session থাকলে সেটি cancel/expire করে নতুন payment link তৈরি করুন। Static Bangla QR চালু করার আগে Admin-এ allowlisted sender ID এবং সেই collector SIM-এ পাওয়া বাস্তব receipt SMS sample দিয়ে parser test করতে হবে; শুধু QR image upload করলেই স্বয়ংক্রিয় payment verification নিশ্চিত হয় না।
-
-Customer phone/email/WhatsApp field gateway API-তে পাঠাবেন না; legacy alias পাঠালেও API এখন সেগুলো discard করে। Merchant-এর Support tab-এ দেখানো support phone/WhatsApp/email আলাদা page setting।
+Android app নিজের authenticated merchant backend-কে invoice/amount পাঠাবে। Merchant backend user ID নিজের session থেকে নির্ধারণ করে Gateway-তে Create Payment করবে। App শুধু response-এর `payment_url` খুলবে; APK-তে PBM secret রাখা যাবে না.
 
 ## Payment lookup in Admin
 
 Admin → Payment Links-এ সাম্প্রতিক 100টি checkout session দেখা যাবে। Invoice/Order ID, User ID, Customer, Merchant Reference, TxnID, Method, Status বা tracking token দিয়ে search করুন। `Check / Open` নির্দিষ্ট payment page খুলবে; `Copy URL` একই exact customer URL copy করবে।
+
+
+## Android থেকে বাইরের Browser-এ Hosted Checkout
+Payment create করার কাজ Merchant backend-এ করুন। API response-এর `payment_url` Android-এ দিলে `BridgeApiClient.openCheckoutResponseInExternalBrowser(context, response)` ব্যবহার করুন। Helper কেবল configured Gateway host, HTTPS protocol ও `/pay` path গ্রহণ করে। Frontend/API key Android app-এ hardcode করবেন না।

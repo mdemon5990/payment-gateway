@@ -64,6 +64,8 @@ function pb_checkout_webhook_payload(array $session, string $sessionHash): array
             'payment_session_id' => (string)($session['session_hash_hint'] ?? substr($sessionHash, 0, 12)),
             'user_id' => (string)($session['external_user_id'] ?? ''),
             'customer_name' => (string)($session['customer_name'] ?? ''),
+            'customer_email' => (string)($session['customer_email'] ?? ''),
+            'customer_mobile' => (string)($session['customer_mobile'] ?? ''),
             'payment_id' => (string)($session['payment_id'] ?? ''),
             'amount' => (float)($session['amount'] ?? 0),
             'currency' => (string)($session['currency'] ?? 'BDT'),

@@ -74,15 +74,25 @@ $config['methods']['bkash']['enabled'] = true;
 $config['methods']['bkash']['accounts']['personal'] = ['enabled'=>true,'label'=>'PERSONAL','number'=>'01711111111','collector_sim_number'=>'01711111111','instructions'=>'','sort_order'=>20];
 $config['methods']['nagad']['enabled'] = true;
 $config['methods']['nagad']['accounts']['agent'] = ['enabled'=>true,'label'=>'AGENT','number'=>'01822222222','collector_sim_number'=>'01822222222','instructions'=>'','sort_order'=>10];
-$config['bangla_qr'] = ['enabled'=>true,'mode'=>'static','image_url'=>'https://example.com/merchant-qr.png','merchant_name'=>'Test Merchant','instructions'=>'Scan to pay','sort_order'=>30];
+$config['bangla_qr'] = ['enabled'=>true,'mode'=>'static','image_url'=>'https://example.com/merchant-qr.png','merchant_name'=>'Test Merchant','instructions'=>'Scan to pay','sort_order'=>30,'provider_sms_validation'=>['bkash'=>[],'nagad'=>[],'rocket'=>[]]];
+$options = pb_checkout_clean_options($config);
+if (count($options) !== 2) $failures[] = 'Bangla QR was exposed before real provider SMS samples were validated.';
+foreach (['bkash'=>'bkash','nagad'=>'nagad','rocket'=>'dbbl'] as $provider=>$senderId) {
+    $config['sms_sender_allowlist'][$provider] = [$senderId];
+    $config['bangla_qr']['provider_sms_validation'][$provider] = ['verified'=>true,'sender_id'=>$senderId,'parser_version'=>'sms-v1'];
+}
 $options = pb_checkout_clean_options($config);
 if (count($options) !== 3 || ($options[0]['id'] ?? '') !== 'nagad_agent' || ($options[1]['id'] ?? '') !== 'bkash_personal' || ($options[2]['id'] ?? '') !== 'bangla_qr') {
-    $failures[] = 'Checkout option serial sorting or Static QR option failed.';
+    $failures[] = 'Validated Static QR option did not appear in the correct display order.';
 }
+$validationReady = pb_checkout_qr_sms_validation_ready($config['bangla_qr'], $config['sms_sender_allowlist']);
+if (!$validationReady) $failures[] = 'All-provider SMS validation gate should pass when all three senders are validated.';
+$changedAllow = $config['sms_sender_allowlist']; $changedAllow['bkash'] = ['new-sender'];
+if (pb_checkout_qr_sms_validation_ready($config['bangla_qr'], $changedAllow)) $failures[] = 'QR stayed enabled after its validated sender was removed from the allowlist.';
 
 if ($failures) {
     fwrite(STDERR, implode("\n", $failures) . "\n");
     echo 'FAILED: ' . count($failures) . " test(s); SMS fixtures: " . count($fixtures) . "\n";
     exit(1);
 }
-echo 'PASS: ' . count($fixtures) . ' SMS fixtures, debit/ambiguous/OTP guards, exact sender allowlist, and checkout serial/QR options.' . PHP_EOL;
+echo 'PASS: ' . count($fixtures) . ' SMS fixtures, debit/ambiguous/OTP guards, exact sender allowlist, and provider-validated QR enablement.' . PHP_EOL;

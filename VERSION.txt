@@ -1,3 +1,2 @@
 Payment Gateway Backend 4.9.1
-Android source update: 1.1.8 (version code 119)
-Hosted checkout uses the supplied Support / Details / Mobile Banking layout.
+Admin-only live preview, server sender trust feedback, server-authoritative SMS candidate forwarding, Bangla checkout labels and external browser integration helper.

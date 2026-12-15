@@ -122,3 +122,7 @@ Admin → Payment Links-এ সাম্প্রতিক 100টি checkout se
 
 ## Android থেকে বাইরের Browser-এ Hosted Checkout
 Payment create করার কাজ Merchant backend-এ করুন। API response-এর `payment_url` Android-এ দিলে `BridgeApiClient.openCheckoutResponseInExternalBrowser(context, response)` ব্যবহার করুন। Helper কেবল configured Gateway host, HTTPS protocol ও `/pay` path গ্রহণ করে। Frontend/API key Android app-এ hardcode করবেন না।
+
+
+## নিরাপদ API Key ব্যবহার (v4.9.2)
+PBM Merchant API Key কখনো `https://gateway/{key}` URL, query string, Browser JavaScript বা Android APK-তে রাখবেন না। Merchant server থেকে `X-API-Key` header-এ `POST /api/geteway/create-payment` call করুন। `/api/verify`-এর পুরোনো GET flow PBV key দিয়ে সরাসরি TxnID যাচাই করে; এটি Hosted Checkout link তৈরি করে না। Hosted Checkout-এর জন্য returned `payment_url`-ই customer-এর একমাত্র link।

@@ -1,4 +1,4 @@
-# Payment Gateway Backend 4.9.1
+# Payment Gateway Backend 4.9.2
 
 PHP 8.3 + Apache + Firebase Realtime Database backend for the Android bKash/Nagad/Rocket SMS collector, PBV verification, multi-merchant hosted checkout pages, first-party Geteway APIs and signed merchant webhooks.
 
@@ -36,7 +36,7 @@ Only methods enabled in the assigned page are shown: bKash, Nagad, Rocket Person
 
 ## Tests
 
-Run `php -l` on all PHP files and every `*_test.php` file. The GitHub workflow runs the current PHP regression suite, Admin preview/QR validation, webhook retention, JSON validation, Android manifest checks, Android diagnostic regression and Android/PHP parser contract checks before building the image. The current package contains 19 PHP regression tests. Android source has been statically checked; an APK build still requires the Android SDK/Sketchware build environment.
+Run `php -l` on all PHP files and every `*_test.php` file. The GitHub workflow runs the current PHP regression suite, Admin preview/QR validation, webhook retention, JSON validation, Android manifest checks, Android diagnostic regression and Android/PHP parser contract checks before building the image. The current package contains 20 PHP regression tests. Android source has been statically checked; an APK build still requires the Android SDK/Sketchware build environment.
 
 
 ## Developer tools
@@ -70,8 +70,13 @@ Merchant history: `GET /api/geteway/transaction-history?checkout_page=your-page&
 `POST /api/geteway/create-payment` returns one full, unique `payment_url` (`/pay?trackingNumber={trackingNumber}`). Use this exact link in Telegram Inline Keyboard, website or app. GET opens the page. The checkout page polls status and submits TxnID verification through the same URL path using `X-PB-Checkout-Action`; no separate customer verification URL is required. A static page URL without a payment token cannot represent an individual order or amount.
 
 
+## v4.9.2 additions
+- Admin Live Preview no longer displays synthetic invoice/customer/user/payment-reference or a fake amount; the order-summary panel is hidden in design preview only.
+- Fixed duplicate BDT currency symbol in customer checkout; money() already returns the ৳ symbol.
+- Documented PBV legacy GET verification separately from PBM Hosted Checkout creation and warned against putting secret keys in URL paths/query strings.
+
 ## v4.9.1 additions
-- Admin-only Secure Live Preview per Checkout Page. Preview uses the production checkout renderer with synthetic demo details and disables all payment actions; it does not create Firebase payment sessions.
+- Admin-only Secure Live Preview per Checkout Page. Preview uses the production checkout renderer with the selected page branding, methods, receiving accounts and instructions. It does not fabricate invoice, user, customer, amount or payment-reference data, and it never creates Firebase payment sessions or sends Verify/Cancel requests.
 - Android displays backend sender allowlist verification and PHP parser outcome. PHP is the canonical trust/parser decision; Android forwards potential provider payment SMS candidates when its local strict pattern does not parse them.
 - Android integration helper opens only same-gateway HTTPS `/pay` URLs in external browser.
 - Checkout primary labels and status messages have Bangla text; polling interval is bounded and derived from the page's timing configuration.
@@ -80,7 +85,7 @@ Merchant history: `GET /api/geteway/transaction-history?checkout_page=your-page&
 
 ## Admin-only Live Preview
 
-Admin → Payment Links / Checkout Pages → **Live Preview · Secure** opens the selected page using the actual Checkout HTML renderer and the saved brand, logo, payment methods, receiving accounts and instructions. It uses demo invoice/user/amount data, disables Verify/Cancel and does not create or mutate a payment session. It is available only inside the authenticated Admin session and sends noindex/no-store headers.
+Admin → Payment Links / Checkout Pages → **Live Preview · Secure** opens the selected page using the actual Checkout HTML renderer and the saved brand, logo, payment methods, receiving accounts and instructions. It displays the saved checkout design without synthetic invoice/customer/user/payment-reference or a fake amount; Verify/Cancel remain disabled and no payment session is created or mutated. It is available only inside the authenticated Admin session and sends noindex/no-store headers.
 
 ## Sender trust and Android external Checkout
 
@@ -93,3 +98,6 @@ Static Bangla QR is disabled unless its HTTPS QR image is configured and an Admi
 ## Retention and webhook delivery
 
 The cleanup process removes old terminal checkout sessions and delivered/failed webhook outbox records according to the configured retention window. Pending/sending webhook retries and canonical merchant payment history are preserved. Merchant confirmation should rely on PBM-authenticated status or the signed HMAC webhook, not a browser return.
+
+## API key security (v4.9.2)
+PBV legacy GET verification uses the PBV key in the X-API-Key request header. PBM Hosted Checkout uses a separate Merchant key in the same header for POST /api/geteway/create-payment. Never put either secret key in a URL path/query, browser code or Android APK.

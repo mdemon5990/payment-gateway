@@ -9,7 +9,7 @@ $assert = static function (bool $ok, string $label) use (&$checks): void {
     $checks++;
     if (!$ok) { fwrite(STDERR, 'FAIL: ' . $label . PHP_EOL); exit(1); }
 };
-$assert(str_contains($index, "const APP_BACKEND_VERSION = '4.9.1';"), 'backend version marker is 4.9.1');
+$assert(str_contains($index, "const APP_BACKEND_VERSION = '4.9.2';"), 'backend version marker is 4.9.2');
 $assert(str_contains($index, '\'payment_url_ready\' => $paymentUrlReady'), 'health response exposes payment URL readiness independently of Firebase status');
 $assert(str_contains($index, 'Firebase is reachable, but customer Payment URL creation is disabled'), 'health reports missing public URL without claiming Firebase is down');
 $assert(str_contains($checkout, "return rtrim(\$baseUrl, '/') . '/pay?trackingNumber=' . rawurlencode(\$token)"), 'customer URL is the exact public GET /pay?trackingNumber={trackingNumber} route');

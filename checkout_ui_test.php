@@ -27,4 +27,6 @@ $assert(str_contains($admin, 'if ($tab === \'preview\')') && str_contains($admin
 $assert(str_contains($checkout, '$isAdminPreview ?') && str_contains($checkout, 'var adminPreview='), 'Live Preview is a no-payment mode with payment actions disabled');
 $assert(str_contains($checkout, 'var paymentPollIntervalMs=') && str_contains($checkout, 'verifyWaitSeconds'), 'browser polling uses bounded per-page timing settings');
 $assert(str_contains($checkout, 'পেমেন্টের মাধ্যম বেছে নিন') && str_contains($checkout, 'অর্ডারের বিবরণ'), 'checkout has Bangla primary labels and summary');
+$assert(!str_contains($checkout, '৳<?=h(money($amount))?>'), 'amount does not duplicate the currency sign because money() already includes ৳');
+$assert(str_contains($checkout, '<?=h(money($amount))?>'), 'actual checkout uses the formatted single-currency amount');
 echo 'PASS: ' . $assertions . ' checkout UI, paid-return, responsiveness and Admin page assertions.' . PHP_EOL;

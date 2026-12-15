@@ -1,2 +1,2 @@
-Payment Gateway Backend 4.9.1
-Admin-only live preview, server sender trust feedback, server-authoritative SMS candidate forwarding, Bangla checkout labels and external browser integration helper.
+Payment Gateway Backend 4.9.2
+Admin preview now shows only real configured checkout design without fake order/customer/payment data; payment amount currency rendering corrected; secure PBV/PBM integration guidance clarified.

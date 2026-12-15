@@ -1,4 +1,4 @@
-# Payment Gateway API Guide 4.9.1
+# Payment Gateway API Guide 4.9.2
 
 Base URL: `https://payment-gateway.go.altare.global`
 
@@ -50,9 +50,32 @@ Authorization: Bearer PBM_YOUR_MERCHANT_KEY
 
 Compatibility-এর জন্য JSON body-এর `apikey` field-ও গ্রহণ করা হয়, তবে production integration-এ header ব্যবহার করুন। API key শুধু merchant server-side-এ থাকবে।
 
-## 2A. একই PBM Key দিয়ে একাধিক website
+## 2B. `/key` URL কেন ব্যবহার করবেন না
+
+`https://payment-gateway.go.altare.global/{secret-api-key}` বা `/key?apikey=...` ধরনের URL-এ secret PBM/PBV key রাখবেন না। URL browser history, reverse-proxy/access log, analytics, screenshot এবং `Referer`-এ প্রকাশ পেতে পারে। এই Gateway-তে merchant key-কে URL path হিসেবে ব্যবহার করার নিরাপদ `/key` endpoint নেই এবং এটি যোগ করাও উচিত নয়।
+
+Merchant-এর public পরিচয় দরকার হলে Admin-এর Checkout Page slug (যেমন `main-store`) ব্যবহার করুন; slug secret নয় এবং একা কোনো order/payment তৈরি করতে পারে না। প্রতিটি customer-এর জন্য নিরাপদ server-side Create Payment request করতে হবে। PBM key merchant server-এর `.env`/secret manager-এ থাকবে এবং শুধু `X-API-Key` header-এ Gateway-তে যাবে। Static HTML/JavaScript বা Android APK-তে PBM key রাখা যাবে না। Frontend-only app হলে নিজের protected backend/serverless function (যেমন PHP endpoint, Firebase Cloud Function বা Worker) ব্যবহার করুন।
+
+## 2C. একই PBM Key দিয়ে একাধিক website
 
 একটি Merchant API key-তে Admin → API & Keys → Settings থেকে একাধিক Checkout Page select করে Save করুন। Website A request-এ `"checkout_page":"site-a"`, Website B request-এ `"checkout_page":"site-b"` পাঠাবে। `checkout_page` হলো Admin-এর Checkout Page URL slug; এটি secret নয়। PBM key শুধু server header-এ থাকবে। Key-তে assign না থাকা slug ব্যবহার করে অন্য page-এর number/logo/checkout config নেওয়া যাবে না। এক page assign থাকলে backward compatibility-এর জন্য selector optional; multiple page assign থাকলে required।
+
+## 2D. পুরোনো GET Verification API (PBV) এবং নতুন Hosted Checkout API (PBM)
+
+দুটি API আলাদা উদ্দেশ্যে চালু আছে; একটির key অন্যটির বিকল্প নয়।
+
+**পুরোনো GET API — PBV key:** আপনার website/bot নিজেই MFS payment গ্রহণ করে এবং payer-এর TxnID হাতে পাওয়ার পরে SMS/Firebase transaction record যাচাই করতে চাইলে ব্যবহার করুন:
+
+```http
+GET /api/verify?txnid=ABC12345&amount=500&method=bkash
+X-API-Key: PBV_YOUR_VERIFICATION_KEY
+```
+
+Optional `number` parameter যোগ করা যায়। Admin → API & Keys-এর legacy Verification/PBV key ব্যবহার হবে। পুরোনো compatibility-এর জন্য `apikey` query parameter এখনো গ্রহণ করা হয়, কিন্তু production-এ তা ব্যবহার করবেন না—URL-এ key ফাঁস হতে পারে। GET request হলেও key `X-API-Key` header-এ পাঠান। এই API নিজে payment session বা checkout URL তৈরি করে না।
+
+**নতুন Hosted Checkout API — PBM key:** Gateway-এর branded Checkout Page-এ payment করাতে চাইলে `POST /api/geteway/create-payment` ব্যবহার করুন। Admin → API & Keys থেকে Merchant/PBM key তৈরি করে `X-API-Key` header-এ দিন। এটি merchant order/user/amount bind করে 256-bit random `trackingNumber` তৈরি করে এবং `payment_url` ফেরত দেয়। Customer সেই URL খুলে payment method/account নির্বাচন করে TxnID জমা দেয়; Gateway SMS/Firebase match না পাওয়া পর্যন্ত Paid করে না।
+
+Hosted Checkout ব্যবহার করলে একই payment আবার legacy `/api/verify` দিয়ে আলাদাভাবে verify করার প্রয়োজন নেই। Merchant server PBM key দিয়ে webhook এবং `GET /api/geteway/status?trackingNumber=...` ব্যবহার করে ফল নিশ্চিত করবে। Legacy GET verification ও Hosted Checkout—দুটি আলাদা payment flow; একই order-এর জন্য অকারণে দুইটি flow একসঙ্গে চালাবেন না।
 
 ## 3. Create Payment / Hosted Checkout
 
@@ -446,8 +469,8 @@ X-API-Key: PBM_YOUR_MERCHANT_KEY
 Paid status-এর authoritative confirmation-এর জন্য `GET /api/geteway/status` বা signed `payment.paid` webhook যাচাই করুন; history list-কে real-time settlement proof হিসেবে ব্যবহার করবেন না।
 
 
-## Admin Live Checkout Preview (v4.9.1)
-Admin → Payment Links → প্রতিটি Checkout Page-এর পাশে **Live Preview · Secure** চাপুন। এটি authenticated Admin session-এর মধ্যে একই Checkout renderer দিয়ে profile-এর বর্তমান logo, brand, enabled method, receiving account ও instruction দেখায়। Preview-তে demo invoice/user/amount ব্যবহার হয়; Firebase payment session তৈরি হয় না এবং Verify/Cancel request বন্ধ থাকে। Preview URL অন্য কাউকে share করবেন না; Admin login ছাড়া এটি খুলবে না।
+## Admin Live Checkout Preview (v4.9.2)
+Admin → Payment Links → প্রতিটি Checkout Page-এর পাশে **Live Preview · Secure** চাপুন। এটি authenticated Admin session-এর মধ্যে একই Checkout renderer দিয়ে profile-এর বর্তমান logo, brand, enabled method, receiving account ও instruction দেখায়। Preview-তে কোনো কাল্পনিক invoice, user ID, customer, amount বা payment reference দেখানো হয় না; কারণ preview-তে বাস্তব order/payment session নেই। Firebase payment session তৈরি হয় না এবং Verify/Cancel request পাঠানো হয় না। বাস্তব Checkout-এ Create Payment API থেকে পাওয়া আসল order/user/amount দেখানো হবে। Preview URL অন্য কাউকে share করবেন না; Admin login ছাড়া এটি খুলবে না।
 
 ## Android server-side sender verification
 Android SMS Collector সম্ভাব্য bKash/Nagad/Rocket SMS raw body-সহ backend-এ পাঠায়। Final trust ও parsing PHP backend-এর exact SMS sender allowlist এবং PHP parser নির্ধারণ করে। Batch response-এ `sender_verified`, `sender_trust_result`, `server_method`, `parser_status`, `server_parse_ok`, `transaction_saved` ও `duplicate_transaction` থাকে; Android Dashboard সর্বশেষ সার্ভার-যাচাই দেখায়।

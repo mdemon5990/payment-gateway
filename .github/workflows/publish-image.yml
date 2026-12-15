@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           VERSION="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "$BACKEND_DIR/VERSION.txt" | head -n 1 || true)"
           if [[ -z "$VERSION" ]]; then
-            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version (for example 4.9.2) was found."
+            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version (for example 4.9.4) was found."
             exit 1
           fi
           if ! grep -Fq "APP_BACKEND_VERSION = '$VERSION'" "$BACKEND_DIR/index.php"; then
@@ -129,49 +129,22 @@ jobs:
           grep -Fq '!transaction_claim.php' "$BACKEND_DIR/.dockerignore"
           echo "Generated the approved Docker context allowlist at $BACKEND_DIR/.dockerignore."
 
-      - name: Run available PHP regression tests
+      - name: Run all discovered PHP regression tests
         shell: bash
         env:
           BACKEND_DIR: ${{ steps.paths.outputs.backend_dir }}
         run: |
           set -euo pipefail
-          tests=(
-            payment_sms_parser_test.php
-            rate_limit_test.php
-            admin_security_test.php
-            admin_session_rotation_test.php
-            admin_login_form_test.php
-            geteway_test.php
-            transaction_claim_test.php
-            checkout_profiles_test.php
-            gateway_platform_test.php
-            checkout_phone_number_test.php
-            checkout_ui_test.php
-            geteway_dry_run_test.php
-            geteway_transaction_history_test.php
-            admin_get_checkout_link_test.php
-            admin_checkout_preview_test.php
-            admin_qr_sms_validation_test.php
-            retention_webhook_test.php
-            public_payment_url_test.php
-            tracking_number_checkout_test.php
-            api_key_security_contract_test.php
-          )
-          ran=0
-          for test in "${tests[@]}"; do
-            if [[ -f "$BACKEND_DIR/$test" ]]; then
-              echo "Running $test"
-              php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/$test"
-              ran=$((ran + 1))
-            else
-              echo "Optional test not present; skipped: $test"
-            fi
-          done
-          if [[ "$ran" -eq 0 ]]; then
+          mapfile -t tests < <(find "$BACKEND_DIR" -maxdepth 1 -type f -name '*_test.php' -printf '%f\n' | sort)
+          if [[ "${#tests[@]}" -eq 0 ]]; then
             echo "::error::No PHP regression tests were found."
             exit 1
           fi
-          echo "Completed $ran available PHP regression test(s)."
+          for test in "${tests[@]}"; do
+            echo "Running $test"
+            php -d display_errors=1 -d error_reporting=-1 "$BACKEND_DIR/$test"
+          done
+          echo "Completed ${#tests[@]} discovered PHP regression test(s)."
 
       - name: Validate JSON files when present
         shell: bash

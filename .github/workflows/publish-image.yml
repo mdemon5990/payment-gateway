@@ -79,7 +79,7 @@ jobs:
           set -euo pipefail
           VERSION="$(grep -oE '[0-9]+\.[0-9]+\.[0-9]+' "$BACKEND_DIR/VERSION.txt" | head -n 1 || true)"
           if [[ -z "$VERSION" ]]; then
-            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version (for example 4.9.1) was found."
+            echo "::error file=$BACKEND_DIR/VERSION.txt::No semantic version (for example 4.9.2) was found."
             exit 1
           fi
           if ! grep -Fq "APP_BACKEND_VERSION = '$VERSION'" "$BACKEND_DIR/index.php"; then
@@ -155,6 +155,7 @@ jobs:
             retention_webhook_test.php
             public_payment_url_test.php
             tracking_number_checkout_test.php
+            api_key_security_contract_test.php
           )
           ran=0
           for test in "${tests[@]}"; do
@@ -278,4 +279,3 @@ jobs:
             echo "- Immutable commit tag: \`$IMAGE:$SHA\`"
             echo "- Digest: \`$DIGEST\`"
           } >> "$GITHUB_STEP_SUMMARY"
-

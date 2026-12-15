@@ -17,7 +17,8 @@ $assert(str_contains($admin, 'Live Preview · Secure') && str_contains($admin, '
 $assert(str_contains($checkout, 'function pb_checkout_page(string $token, ?array $previewRecord = null): void'), 'checkout renderer supports no-write design preview');
 $assert(str_contains($checkout, 'if ($session && !$isAdminPreview)'), 'preview bypasses Firebase session reconciliation');
 $assert(str_contains($checkout, "<?= \$isAdminPreview ? ' preview-layout' : '' ?>"), 'preview uses a clean single-column customer layout');
-$assert(str_contains($checkout, '<?php if (!$isAdminPreview): ?><aside class="checkout-card summary-card">'), 'synthetic order summary is omitted in preview');
+$assert(str_contains($checkout, "if (!\$isAdminPreview): ?><div class=\"amount-box\""), 'preview does not invent a total amount');
+$assert(!str_contains($checkout, '<aside class="checkout-card summary-card">'), 'order detail side panel is removed from the customer checkout layout');
 $assert(!str_contains($checkout, 'ADMIN LIVE PREVIEW') && !str_contains($checkout, 'Admin-only checkout design preview'), 'preview-only banner and disclaimer are removed from checkout renderer');
 $assert(str_contains($checkout, "\$isAdminPreview||\$status!=='open'||!\$options"), 'Verify remains disabled in preview');
 $assert(str_contains($checkout, 'if(adminPreview)return;'), 'Verify request is a no-op in preview');

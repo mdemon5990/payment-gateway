@@ -1,4 +1,4 @@
-# Payment Gateway API Guide 4.9.2
+# Payment Gateway API Guide 4.9.4
 
 Base URL: `https://payment-gateway.go.altare.global`
 
@@ -469,7 +469,7 @@ X-API-Key: PBM_YOUR_MERCHANT_KEY
 Paid status-এর authoritative confirmation-এর জন্য `GET /api/geteway/status` বা signed `payment.paid` webhook যাচাই করুন; history list-কে real-time settlement proof হিসেবে ব্যবহার করবেন না।
 
 
-## Admin Live Checkout Preview (v4.9.2)
+## Admin Live Checkout Preview (v4.9.4)
 Admin → Payment Links → প্রতিটি Checkout Page-এর পাশে **Live Preview · Secure** চাপুন। এটি authenticated Admin session-এর মধ্যে একই Checkout renderer দিয়ে profile-এর বর্তমান logo, brand, enabled method, receiving account ও instruction দেখায়। Preview-তে কোনো কাল্পনিক invoice, user ID, customer, amount বা payment reference দেখানো হয় না; কারণ preview-তে বাস্তব order/payment session নেই। Firebase payment session তৈরি হয় না এবং Verify/Cancel request পাঠানো হয় না। বাস্তব Checkout-এ Create Payment API থেকে পাওয়া আসল order/user/amount দেখানো হবে। Preview URL অন্য কাউকে share করবেন না; Admin login ছাড়া এটি খুলবে না।
 
 ## Android server-side sender verification
@@ -480,3 +480,13 @@ Merchant Android integration create-payment response-এর `payment_url` ব্
 
 ## Bangla QR status
 Bangla QR default-এ disabled। Real bKash/Nagad/Rocket QR incoming SMS sample ও live Collector test ছাড়া QR-কে verified বা production-ready হিসেবে enable করবেন না। QR verification কেবল server parser-এর `bangla_qr_payment` transaction type এবং incoming credit record match হলে সফল হতে পারে।
+
+
+## Website iframe and external-link setup
+
+Add the exact HTTPS website host in Admin → Checkout Pages → Allowed website domains before embedding `/pay` in an iframe. The `/pay` route only allows configured domains; Admin/API routes stay non-embeddable. Telegram and Android should use the returned payment_url as a normal external URL. Set `PB_PUBLIC_BASE_URL=https://payment-gateway.go.altare.global` on the Gateway deployment.
+
+
+## Checkout link ব্যবহার — Bot / Website
+
+`https://payment-gateway.go.altare.global/pay?trackingNumber={trackingNumber}` শুধু URL pattern, এটি সরাসরি কোনো payment request তৈরি করে না। Merchant server থেকে `POST /api/geteway/create-payment`-এ PBM key দিয়ে request পাঠান এবং response-এর `payment_url` ব্যবহার করুন। Telegram-এ URL-টি `InlineKeyboardButton("Pay Now", url=payment_url)`-এ দিন। Website-এ server-side redirect বা `<a href>` দিন। iframe ব্যবহার করলে Checkout Page-এর Allowed website domains-এ exact HTTPS host যোগ করুন এবং নতুন session তৈরি করুন।

@@ -28,8 +28,8 @@ $assert(str_contains($checkout, "'order_id' => u_substr(\$invoiceId"), 'checkout
 $assert(str_contains($checkout, "'external_user_id' => u_substr(\$externalUserId"), 'checkout session binds the merchant user ID');
 $assert(str_contains($checkout, "'merchant_key_hash' => (string)\$key['hash']"), 'checkout session is bound to its merchant API key');
 $assert(str_contains($checkout, "'checkout_profile_id' => (string)(\$profileBundle['id'] ?? '')"), 'checkout session is bound to its assigned checkout page');
-$assert(str_contains($checkout, 'ইনভয়েস / অর্ডার আইডি'), 'customer checkout displays the invoice/order ID');
-$assert(str_contains($checkout, 'ইউজার আইডি'), 'customer checkout displays the merchant user ID');
+$assert(str_contains($checkout, 'অর্ডার আইডি') && str_contains($checkout, 'class="order-id-strip"'), 'customer checkout displays only the order ID in the top strip');
+$assert(!str_contains($checkout, 'ইউজার আইডি'), 'customer checkout does not expose the merchant user ID');
 $assert(str_contains($checkout, 'window.location.pathname+window.location.search'), 'status and verification requests retain the exact query token');
 $assert(str_contains($geteway, "'tracking_number' => \$ppId"), 'Create Payment returns tracking_number alias');
 $assert(str_contains($geteway, "'invoice_id' => (string)\$created['order_id']"), 'Create Payment response returns invoice_id');

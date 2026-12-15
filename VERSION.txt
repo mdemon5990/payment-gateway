@@ -1,2 +1,2 @@
-Payment Gateway Backend 4.9.2
-Admin preview now shows only real configured checkout design without fake order/customer/payment data; payment amount currency rendering corrected; secure PBV/PBM integration guidance clarified.
+Payment Gateway Backend 4.9.4
+Checkout: iframe framing is restricted to each Checkout Page allowlist; Admin and preview remain unframeable. Customer checkout displays only the real order ID and amount. QR-only controls stay hidden for normal MFS account selection. Pink visual theme.

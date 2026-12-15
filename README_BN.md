@@ -1,4 +1,4 @@
-# Payment Gateway Backend 4.9.2
+# Payment Gateway Backend 4.9.4
 
 PHP 8.3 + Apache + Firebase Realtime Database backend for the Android bKash/Nagad/Rocket SMS collector, PBV verification, multi-merchant hosted checkout pages, first-party Geteway APIs and signed merchant webhooks.
 
@@ -70,6 +70,13 @@ Merchant history: `GET /api/geteway/transaction-history?checkout_page=your-page&
 `POST /api/geteway/create-payment` returns one full, unique `payment_url` (`/pay?trackingNumber={trackingNumber}`). Use this exact link in Telegram Inline Keyboard, website or app. GET opens the page. The checkout page polls status and submits TxnID verification through the same URL path using `X-PB-Checkout-Action`; no separate customer verification URL is required. A static page URL without a payment token cannot represent an individual order or amount.
 
 
+## v4.9.4 updates
+
+- Public hosted checkout only removes the global anti-frame header and uses a strict per-page HTTPS domain allowlist; Admin and Admin Preview remain unframeable.
+- Admin preview no longer shows fake invoice, user, order amount or placeholder order data.
+- Customer checkout shows the real order ID at the top and the real amount in the payment amount box.
+- QR-only instructions remain hidden unless Bangla QR is the selected account.
+
 ## v4.9.2 additions
 - Admin Live Preview no longer displays synthetic invoice/customer/user/payment-reference or a fake amount; the order-summary panel is hidden in design preview only.
 - Fixed duplicate BDT currency symbol in customer checkout; money() already returns the ৳ symbol.
@@ -99,5 +106,8 @@ Static Bangla QR is disabled unless its HTTPS QR image is configured and an Admi
 
 The cleanup process removes old terminal checkout sessions and delivered/failed webhook outbox records according to the configured retention window. Pending/sending webhook retries and canonical merchant payment history are preserved. Merchant confirmation should rely on PBM-authenticated status or the signed HMAC webhook, not a browser return.
 
-## API key security (v4.9.2)
+## API key security (v4.9.4)
 PBV legacy GET verification uses the PBV key in the X-API-Key request header. PBM Hosted Checkout uses a separate Merchant key in the same header for POST /api/geteway/create-payment. Never put either secret key in a URL path/query, browser code or Android APK.
+
+
+Checkout website iframe-এ embed করতে চাইলে Admin → Checkout Pages → Allowed website domains-এ exact HTTPS domain যোগ করুন। Telegram/App/সাধারণ website button-এ returned payment_url সরাসরি ব্যবহার করলে iframe allowlist প্রয়োজন নেই।

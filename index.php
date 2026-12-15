@@ -5,7 +5,7 @@ require_once __DIR__ . '/rate_limit.php';
 require_once __DIR__ . '/transaction_claim.php';
 
 
-const APP_BACKEND_VERSION = '4.9.2';
+const APP_BACKEND_VERSION = '4.9.4';
 const APP_PACKAGE_NAME = 'Payment.geteway.com';
 const API_RATE_LIMIT_HARD_MAX_PER_MINUTE = 6000;
 const API_RATE_LIMIT_DEFAULT_PER_MINUTE = 6000;
@@ -1964,7 +1964,8 @@ function admin_checkout_page_form(string $csrf, string $action, array $profile =
         <div><label>Page / Website name</label><input name="page_name" maxlength="80" required value="<?=h((string)($profile['name'] ?? ''))?>" placeholder="Main Store"></div>
         <div><label>Checkout URL slug</label><input name="page_slug" maxlength="48" pattern="[a-z0-9][a-z0-9-]{1,47}" required value="<?=h((string)($profile['slug'] ?? ''))?>" placeholder="main-store"></div>
       </div>
-      <label>Allowed website domains (optional, one per line)</label>
+      <label>Allowed website domains for embedded checkout (optional, one per line)</label>
+      <p class="muted">সাধারণ Pay button / Telegram / Android Browser-এর জন্য এটি দরকার নেই। Website-এর ভিতরে iframe দিয়ে Checkout দেখাতে চাইলে শুধু নিজের HTTPS domain দিন; অন্য domain থেকে embedding নিরাপত্তার কারণে বন্ধ থাকবে।</p>
       <textarea name="allowed_domains" rows="2" maxlength="2500" placeholder="example.com\nshop.example.com"><?=h($domainText)?></textarea>
       <div class="checkgrid">
         <div class="checkitem"><label><input type="checkbox" name="page_enabled" <?=!empty($profile['enabled'])?'checked':''?>>Enable this checkout page for new payments</label></div>
@@ -2820,7 +2821,7 @@ function admin_page(): void {
     
 .quicknav{display:none;max-width:520px;margin:0 0 16px}.quicknav select{width:100%;background:var(--panel2);border:1px solid var(--line);border-radius:12px;padding:12px;color:var(--text)}.top{position:sticky;top:0;z-index:30;padding:12px 0;background:rgba(7,13,24,.92);backdrop-filter:blur(16px);border-bottom:1px solid rgba(38,58,85,.55)}.topright form{margin:0}.topright{gap:8px}.panel{min-width:0}.checkout-page-card[hidden]{display:none!important}.panelhead{flex-wrap:wrap}.tablewrap{max-width:100%}.nav a{transition:background .18s ease,color .18s ease,transform .18s ease}.nav a:hover{transform:translateX(2px)}button,.btn{transition:filter .18s ease,transform .18s ease,box-shadow .18s ease}button:hover,.btn:hover{filter:brightness(1.08);box-shadow:0 8px 22px #0003}html.admin-desktop body{overflow-x:auto}html.admin-desktop .shell{min-width:1280px;grid-template-columns:238px minmax(1000px,1fr)}html.admin-desktop .side{position:sticky;top:0;height:100vh}html.admin-desktop .main{max-width:none;width:100%;margin:0}html.admin-desktop .quicknav{display:none}@media(max-width:720px){.nav{display:none}.quicknav{display:block}.side{padding:10px}.top{position:static;align-items:flex-start;flex-direction:column}.topright{width:100%;justify-content:flex-start}.main{padding:14px 12px 42px}.panel{padding:14px}.panelhead{align-items:flex-start}.filter{grid-template-columns:1fr 1fr}.filter .wide{grid-column:1/-1}html.admin-desktop .shell{display:grid;grid-template-columns:238px minmax(1000px,1fr)}html.admin-desktop .nav{display:block}html.admin-desktop .quicknav{display:none}html.admin-desktop .top{position:sticky;flex-direction:row;align-items:center}html.admin-desktop .topright{width:auto}}@media(prefers-reduced-motion:reduce){.nav a,button,.btn{transition:none!important}}
 .checkout-create-panel>summary{color:#34c7a2}.checkout-binding-box{grid-column:1/-1;border:1px solid var(--line);background:#0b1728;border-radius:13px;padding:12px}.checkout-binding-box>.checkgrid{margin:8px 0}.checkout-binding-box .checkout-page-assignment{max-height:190px;overflow:auto;padding:4px}.checkout-binding-box .checkitem{padding:9px}.checkout-binding-box small.muted{font-size:10px}.checkout-page-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px;align-items:start}.checkout-page-grid .checkout-page-card{margin:0}.checkout-page-card{transition:border-color .15s,transform .15s}.checkout-page-card:hover{border-color:#385274}.checkout-page-card[hidden]{display:none!important}
-</style></head><body><div class="shell"><aside class="side"><div class="brand"><div class="logo">PB</div><div><strong>PAYMENT GATEWAY</strong></div></div><nav class="nav"><?php foreach ($tabs as $id=>$label): $icons=['overview'=>'◫','sim'=>'▤','transactions'=>'⌕','unverified'=>'◷','monitor'=>'⌁','duplicates'=>'≋','sms'=>'▣','api'=>'⌘','endpoints'=>'⌘','payments'=>'৳','pages'=>'▣','geteway'=>'৳','devices'=>'▦','logs'=>'⚠','data'=>'◈','updates'=>'⇧','settings'=>'⚙']; ?><a class="<?= $tab===$id?'active':'' ?>" href="/admin?tab=<?=h($id)?>&amp;month=<?=h($month)?>&amp;period=<?=h($period)?>&amp;year=<?=h((string)$reportYear)?>"><span class="ico"><?=$icons[$id]?></span><?=h($label)?></a><?php endforeach; ?></nav></aside><main class="main"><header class="top"><div><?php if($tab==='overview'): ?><div class="eyebrow">PAYMENT OPERATIONS / BD</div><?php endif; ?><h1><?=h($tabs[$tab])?></h1><div class="sub"><?php if(in_array($tab,['overview','sim','transactions','monitor'],true)): ?>Selected period: <?=h($periodLabel)?> · Asia/Dhaka<?php endif; ?><?php if($tab==='overview' && $publicBaseUrl!==''): ?> · Service URL: <?=h($publicBaseUrl)?><?php endif; ?></div></div><div class="topright"><span class="badge" id="backendBuildMarker">BACKEND v4.9.2</span><?=$badge($paymentUrlReady?'PUBLIC URL READY':'PUBLIC URL REQUIRED',$paymentUrlReady)?><button type="button" class="secondary small" id="layoutModeToggle" aria-pressed="false">Desktop view</button><?php if($tab==='overview'): ?><a class="btn secondary small" href="/api/health" target="_blank" rel="noopener">API HEALTH</a><?=$badge(config_ready() && $paymentUrlReady?'GATEWAY READY':(config_ready()?'PAYMENT URL CONFIG REQUIRED':'CONFIG REQUIRED'),config_ready() && $paymentUrlReady)?><?php endif; ?><form method="post"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><button class="secondary small">Sign out</button></form></div></header><div class="quicknav"><select aria-label="Admin section" onchange="if(this.value)location.href=this.value"><?php foreach($tabs as $navId=>$navLabel):?><option value="/admin?tab=<?=h($navId)?>" <?=$tab===$navId?'selected':''?>><?=h($navLabel)?></option><?php endforeach;?></select></div>
+</style></head><body><div class="shell"><aside class="side"><div class="brand"><div class="logo">PB</div><div><strong>PAYMENT GATEWAY</strong></div></div><nav class="nav"><?php foreach ($tabs as $id=>$label): $icons=['overview'=>'◫','sim'=>'▤','transactions'=>'⌕','unverified'=>'◷','monitor'=>'⌁','duplicates'=>'≋','sms'=>'▣','api'=>'⌘','endpoints'=>'⌘','payments'=>'৳','pages'=>'▣','geteway'=>'৳','devices'=>'▦','logs'=>'⚠','data'=>'◈','updates'=>'⇧','settings'=>'⚙']; ?><a class="<?= $tab===$id?'active':'' ?>" href="/admin?tab=<?=h($id)?>&amp;month=<?=h($month)?>&amp;period=<?=h($period)?>&amp;year=<?=h((string)$reportYear)?>"><span class="ico"><?=$icons[$id]?></span><?=h($label)?></a><?php endforeach; ?></nav></aside><main class="main"><header class="top"><div><?php if($tab==='overview'): ?><div class="eyebrow">PAYMENT OPERATIONS / BD</div><?php endif; ?><h1><?=h($tabs[$tab])?></h1><div class="sub"><?php if(in_array($tab,['overview','sim','transactions','monitor'],true)): ?>Selected period: <?=h($periodLabel)?> · Asia/Dhaka<?php endif; ?><?php if($tab==='overview' && $publicBaseUrl!==''): ?> · Service URL: <?=h($publicBaseUrl)?><?php endif; ?></div></div><div class="topright"><span class="badge" id="backendBuildMarker">BACKEND v4.9.4</span><?=$badge($paymentUrlReady?'PUBLIC URL READY':'PUBLIC URL REQUIRED',$paymentUrlReady)?><button type="button" class="secondary small" id="layoutModeToggle" aria-pressed="false">Desktop view</button><?php if($tab==='overview'): ?><a class="btn secondary small" href="/api/health" target="_blank" rel="noopener">API HEALTH</a><?=$badge(config_ready() && $paymentUrlReady?'GATEWAY READY':(config_ready()?'PAYMENT URL CONFIG REQUIRED':'CONFIG REQUIRED'),config_ready() && $paymentUrlReady)?><?php endif; ?><form method="post"><input type="hidden" name="action" value="logout"><input type="hidden" name="csrf" value="<?=h($csrf)?>"><button class="secondary small">Sign out</button></form></div></header><div class="quicknav"><select aria-label="Admin section" onchange="if(this.value)location.href=this.value"><?php foreach($tabs as $navId=>$navLabel):?><option value="/admin?tab=<?=h($navId)?>" <?=$tab===$navId?'selected':''?>><?=h($navLabel)?></option><?php endforeach;?></select></div>
     <?php if ($tab !== 'overview'): ?><div class="row" style="margin:-8px 0 16px"><a class="btn secondary small" href="/admin?tab=overview&amp;period=<?=h($period)?>&amp;month=<?=h($month)?>&amp;year=<?=h((string)$reportYear)?>">← Overview</a><button type="button" class="secondary small" onclick="if(history.length>1){history.back();}else{location.href='/admin?tab=overview';}">Back</button></div><?php endif; ?>
     <?php if ($flash !== ''): ?><div class="notice"><?=h($flash)?></div><?php endif; ?>
     <?php if ($newAppKey !== ''): ?><div class="notice"><b>New App Upload Key — copy now</b><div class="keybox" id="freshappkey"><?=h($newAppKey)?></div><button class="small" onclick="copyTextValue(document.getElementById('freshappkey').innerText)">Copy key</button><p>One key may be entered on many phones. After this notice closes, use Copy key in the active key list whenever needed.</p></div><?php endif; ?>
@@ -2950,7 +2951,33 @@ if (!empty($response['payment_url'])) header('Location: '.$response['payment_url
       <section class="panel"><details class="checkout-api-guide"><summary style="cursor:pointer;font-size:15px;font-weight:700;color:#34c7a2">Checkout API · Integration guide &amp; examples</summary><div style="padding-top:14px">
         <p><strong>Integration flow:</strong> প্রতিটি website-এর জন্য আলাদা page তৈরি ও enable করুন → API &amp; Keys-এ একটি PBM Merchant API key তৈরি করে একাধিক page assign করুন → প্রতিটি site-এর server-side request-এ সেই page-এর slug <code>checkout_page</code> পাঠান → returned <code>payment_url</code>-এ customer-কে পাঠান → signed webhook অথবা PBM status API দিয়ে PAID নিশ্চিত করুন। একাধিক page assign করা থাকলে <code>checkout_page</code> বাধ্যতামূলক; key নিজে থেকেই কোনো website অনুমান করে না।</p>
         <p class="sectionnote">Base URL: <code><?=h($publicBaseUrl)?></code> · Authentication: <code>X-API-Key: PBM_...</code> or <code>Authorization: Bearer PBM_...</code>. Keep the PBM key and webhook secret on your server only. Never add them to browser JavaScript, public source code or an Android APK.</p>
-        <div class="tablewrap"><table><thead><tr><th>Method</th><th>Endpoint</th><th>Purpose</th></tr></thead><tbody>
+        <p class="sectionnote">Checkout URL ঠিকভাবে খোলার জন্য Altare Environment-এ <code>PB_PUBLIC_BASE_URL=https://payment-gateway.go.altare.global</code> সেট করুন। Website-এ সাধারণ link/redirect ব্যবহার করুন; iframe চাইলে উপরের Allowed website domains-এ merchant domain যোগ করুন। পুরোনো link-এর session settings snapshot পুরোনো allowlist ধরে রাখতে পারে, তাই domain যোগ করার পর নতুন Payment URL তৈরি করুন।</p>
+        <h3 style="margin-top:16px">Telegram Bot · Pay Button</h3>
+        <div class="keybox" style="white-space:pre-wrap;overflow-wrap:anywhere">payment = requests.post(
+    BASE_URL + "/api/geteway/create-payment",
+    headers={"X-API-Key": PBM_KEY, "Content-Type": "application/json"},
+    json={
+        "checkout_page": "main-store",
+        "order_id": invoice_id,
+        "user_id": str(update.effective_user.id),
+        "amount": amount,
+        "currency": "BDT"
+    },
+    timeout=20
+).json()
+
+if not payment.get("status") or not payment.get("payment_url"):
+    raise RuntimeError(payment.get("message", "Payment link could not be created"))
+
+button = InlineKeyboardButton("Pay Now", url=payment["payment_url"])
+reply_markup = InlineKeyboardMarkup([[button]])</div>
+        <p class="sectionnote">এখানে BASE_URL ও PBM_KEY Bot-এর server environment থেকে নিন। Customer-কে শুধু Gateway response-এর <code>payment_url</code> দিন; <code>{trackingNumber}</code> নিজে তৈরি বা অনুমান করবেন না। Normal Telegram URL button iframe নয়, তাই Allowed Domains লাগবে না।</p>
+        <h3 style="margin-top:16px">Website · normal link / redirect</h3>
+        <div class="keybox" style="white-space:pre-wrap;overflow-wrap:anywhere">$paymentUrl = $gatewayResponse['payment_url'];
+header('Location: ' . $paymentUrl, true, 303);
+exit;</div>
+        <p class="sectionnote">PBM key কেবল Website-এর server environment-এ রাখুন। Browser JavaScript, HTML source, Telegram message বা Android APK-তে রাখবেন না।</p>
+        <div class="tablewrap"><table><thead><tr><th>Method</th><th>Endpoint</th><th>Authentication / Purpose</th><th>Action</th></tr></thead><tbody>
           <tr><td>POST</td><td><code>/api/geteway/test-request</code></td><td>PBM · X-API-Key / Bearer</td><td>Read-only payment payload validation; no payment session/index is created (rate-limit counter may update).</td><td><button type="button" class="secondary small" onclick="copyTextValue('<?=h($publicBaseUrl)?>/api/geteway/test-request')">Copy</button></td></tr>
       <tr><td>POST</td><td><code>/api/geteway/create-payment</code></td><td>Create a payment session; returns one unique <code>payment_url</code> and <code>pp_id</code>.</td></tr>
           <tr><td>POST</td><td><code>/api/geteway/verify-payment</code></td><td>Verify a session using <code>pp_id</code>.</td></tr>
@@ -2974,8 +3001,8 @@ $payload = [
     'user_id' => (string)$order['user_id'],
     'amount' => (float)$order['total_amount'],
     'currency' => 'BDT',
-    'full_name' => (string)$order['customer_name'],
-    'mobile_number' => (string)$order['mobile'],
+    'customer_name' => (string)$order['customer_name'],
+    'customer_mobile' => (string)$order['mobile'],
     'return_url' => 'https://merchant.example/payment-return',
     'cancel_url' => 'https://merchant.example/payment-cancel',
     'webhook_url' => 'https://merchant.example/payment-webhook',
